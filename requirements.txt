@@ -1,0 +1,10 @@
+fastapi
+uvicorn[standard]
+python-dotenv
+requests
+Pillow
+mutagen
+google-genai
+google-api-core
+torch
+transformers

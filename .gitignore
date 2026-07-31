@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.env
+*.db
+Song_Base/
+*.flac
+*.mp3
+*.wav
+.venv/
+venv/
