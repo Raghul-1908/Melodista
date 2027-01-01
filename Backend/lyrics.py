@@ -540,7 +540,8 @@ def _parse_lyricsfile_yaml(lyricsfile_text: str) -> list[dict] | None:
     if yaml is not None:
         try:
             doc = yaml.safe_load(lyricsfile_text)
-        except Exception:
+        except Exception as exc:
+            print(f"[LYRICS] Failed to parse lyricsfile YAML: {exc}")
             doc = None
 
     if not isinstance(doc, dict) or not isinstance(doc.get("lines"), list):
@@ -659,8 +660,8 @@ def _fetch_from_lrclib(
                     return lrc_text, source, word_ts
                 if lrc_text:
                     best_fallback = (lrc_text, source, word_ts)
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[LYRICS] LRCLIB /get failed for '{clean_title}': {exc}")
 
     # 2. Structured /search with track_name + artist_name (can discover wordSync versions).
     if clean_title and clean_artist:
@@ -680,8 +681,8 @@ def _fetch_from_lrclib(
                         return lrc_text, source, word_ts
                     if lrc_text and best_fallback[0] is None:
                         best_fallback = (lrc_text, source, word_ts)
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[LYRICS] LRCLIB /search failed for '{clean_title}': {exc}")
 
     if best_fallback[0]:
         return best_fallback
@@ -722,8 +723,8 @@ def _fetch_from_lrclib(
                     lrc_text, source, word_ts = _extract_lrclib_payload(best)
                     if lrc_text:
                         return lrc_text, source, word_ts
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[LYRICS] LRCLIB fallback search failed for '{q}': {exc}")
 
     return None, None, None
 
@@ -755,7 +756,8 @@ def _get_amll_index() -> list[dict]:
                     if fname and meta_dict.get("musicName"):
                         entries.append({"meta": meta_dict, "file": fname})
                 break
-        except Exception:
+        except Exception as exc:
+            print(f"[LYRICS] AMLL index fetch failed ({url}): {exc}")
             continue
 
     if entries:
@@ -919,7 +921,8 @@ def _fetch_from_amll(
                 lrc_text, word_ts = _parse_ttml_lyrics(resp.text)
                 if lrc_text and word_ts:
                     return lrc_text, "amll_ttml", word_ts
-        except Exception:
+        except Exception as exc:
+            print(f"[LYRICS] AMLL TTML fetch failed ({base_url}{matched_file}): {exc}")
             continue
 
     return None, None, None
@@ -1081,7 +1084,8 @@ def _fetch_from_kugou(
             lrc_text, word_ts = _parse_krc_lyrics(krc_text)
             if lrc_text and word_ts:
                 return lrc_text, "kugou_krc", word_ts
-        except Exception:
+        except Exception as exc:
+            print(f"[LYRICS] KuGou KRC download failed for '{clean_title}': {exc}")
             continue
 
     return None, None, None

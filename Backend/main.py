@@ -153,12 +153,10 @@ def _get_or_transcode_mp3(song_id: int, src_path: str, kbps: int) -> str | None:
             if os.path.exists(tmp_path):
                 try:
                     os.remove(tmp_path)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    print(f"[TRANSCODE] Failed to remove temp file {tmp_path}: {exc}")
             return None
 
-
-# ── HEALTH & LIBRARY MANAGEMENT ─────────────────────────────────────────────
 
 @app.get("/health")
 def health():
@@ -187,8 +185,6 @@ def rescan_library():
     count = sync_library(MUSIC_DIRS)
     return {"success": True, "songs": count}
 
-
-# ── AUTH & USER SETTINGS ────────────────────────────────────────────────────
 
 @app.post("/login")
 def login(email: str = Query(...), password: str = Query(...)):
@@ -280,8 +276,6 @@ def update_user_settings(
     return {"success": True, "hifi": hifi}
 
 
-# ── PLAYLISTS ───────────────────────────────────────────────────────────────
-
 @app.get("/playlists")
 def get_playlists(request: Request, token: str | None = Query(default=None)):
     user_id = get_user_id(_resolve_token(request, token))
@@ -303,6 +297,7 @@ def get_playlists(request: Request, token: str | None = Query(default=None)):
                     if s:
                         cover = s["picture_b64"]
                 except HTTPException:
+                    # Referenced song may have been removed from the library index.
                     pass
             playlists.append({"id": row["id"], "name": row["name"], "cover": cover})
     return playlists
@@ -374,6 +369,7 @@ def get_playlist_songs(
         try:
             song = get_song_by_id(decrypt_sid(sid))
         except HTTPException:
+            # Keep orphaned playlist entries visible using their stored song_name.
             pass
         if song:
             result.append(song_summary(song))
@@ -437,8 +433,6 @@ def delete_playlist(
     return {"success": True}
 
 
-# ── PLAY HISTORY & TOP SONGS ────────────────────────────────────────────────
-
 @app.post("/record-play")
 def record_play(
     request: Request,
@@ -482,8 +476,6 @@ def top_songs(request: Request, token: str | None = Query(default=None)):
     return result
 
 
-# ── SONGS, METADATA, COVER, STREAMING ───────────────────────────────────────
-
 def _load_song_word_timestamps(
     song_path: str,
     lyrics_text: str | None,
@@ -501,8 +493,8 @@ def _load_song_word_timestamps(
                     normalized = normalize_word_timestamps(json.load(f))
                 if normalized:
                     return normalized
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[LYRICS] Failed to load word timestamps from {candidate}: {exc}")
 
     if fetched_words:
         return fetched_words
@@ -579,12 +571,13 @@ def get_cover(song_id: int, thumb: bool = Query(default=False)):
                 media_type="image/jpeg",
                 headers={"Cache-Control": "public, max-age=86400"},
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[COVER] Failed to decode cached thumbnail for song_id={song_id}: {exc}")
 
     try:
         audio = mutagen.File(song["path"])
-    except Exception:
+    except Exception as exc:
+        print(f"[COVER] Mutagen open failed for song_id={song_id}: {exc}")
         audio = None
 
     raw, mime = extract_picture_raw(audio, file_path=song["path"])
@@ -625,6 +618,7 @@ def play_song(
                 if row is not None:
                     hifi = bool(row["hifi"])
         except HTTPException:
+            # Token is optional on /play; fall back to default hifi streaming.
             pass
 
     if hifi is None:
@@ -696,8 +690,6 @@ def play_song(
         headers=headers,
     )
 
-
-# ── SEARCH, ALBUMS, ARTISTS ─────────────────────────────────────────────────
 
 @app.get("/search")
 def search_song(

@@ -35,6 +35,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.util.Log
 import android.util.Size
 import android.view.WindowManager
 import androidx.core.app.ActivityCompat
@@ -49,6 +50,7 @@ import java.nio.charset.Charset
 import java.util.concurrent.Executors
 
 class MainActivity : AudioServiceActivity() {
+    private val logTag = "Melodista"
     private val localChannelName = "melodia/local_audio"
     private val dspChannelName = "melodia/dsp"
     private val permRequestCode = 4102
@@ -95,7 +97,9 @@ class MainActivity : AudioServiceActivity() {
             val bm = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
             val proxy = a2dpProxy
             if (proxy != null) bm?.adapter?.closeProfileProxy(BluetoothProfile.A2DP, proxy)
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.d(logTag, "Failed to close Bluetooth A2DP proxy", e)
+        }
         super.onDestroy()
     }
 
@@ -120,7 +124,8 @@ class MainActivity : AudioServiceActivity() {
                 params.preferredDisplayModeId = target.modeId
                 window.attributes = params
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.d(logTag, "Failed to set display refresh rate", e)
         }
     }
 
@@ -133,11 +138,11 @@ class MainActivity : AudioServiceActivity() {
     }
 
     private fun releaseDsp() {
-        try { dynamicsProcessing?.release() } catch (_: Exception) {}
-        try { bassBoost?.release() } catch (_: Exception) {}
-        try { virtualizer?.release() } catch (_: Exception) {}
-        try { loudnessEnhancer?.release() } catch (_: Exception) {}
-        try { presetReverb?.release() } catch (_: Exception) {}
+        try { dynamicsProcessing?.release() } catch (e: Exception) { Log.d(logTag, "release dynamicsProcessing failed", e) }
+        try { bassBoost?.release() } catch (e: Exception) { Log.d(logTag, "release bassBoost failed", e) }
+        try { virtualizer?.release() } catch (e: Exception) { Log.d(logTag, "release virtualizer failed", e) }
+        try { loudnessEnhancer?.release() } catch (e: Exception) { Log.d(logTag, "release loudnessEnhancer failed", e) }
+        try { presetReverb?.release() } catch (e: Exception) { Log.d(logTag, "release presetReverb failed", e) }
         dynamicsProcessing = null
         bassBoost = null
         virtualizer = null
@@ -166,14 +171,15 @@ class MainActivity : AudioServiceActivity() {
                     true
                 ).build()
                 dynamicsProcessing = DynamicsProcessing(0, sessionId, cfg)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.d(logTag, "DynamicsProcessing init failed for session $sessionId", e)
                 dynamicsProcessing = null
             }
         }
-        try { bassBoost = BassBoost(0, sessionId) } catch (_: Exception) {}
-        try { virtualizer = Virtualizer(0, sessionId) } catch (_: Exception) {}
-        try { loudnessEnhancer = LoudnessEnhancer(sessionId) } catch (_: Exception) {}
-        try { presetReverb = PresetReverb(0, sessionId) } catch (_: Exception) {}
+        try { bassBoost = BassBoost(0, sessionId) } catch (e: Exception) { Log.d(logTag, "BassBoost init failed", e) }
+        try { virtualizer = Virtualizer(0, sessionId) } catch (e: Exception) { Log.d(logTag, "Virtualizer init failed", e) }
+        try { loudnessEnhancer = LoudnessEnhancer(sessionId) } catch (e: Exception) { Log.d(logTag, "LoudnessEnhancer init failed", e) }
+        try { presetReverb = PresetReverb(0, sessionId) } catch (e: Exception) { Log.d(logTag, "PresetReverb init failed", e) }
     }
 
     private fun applyAmplifierDynamics(call: io.flutter.plugin.common.MethodCall): Boolean {
@@ -292,7 +298,9 @@ class MainActivity : AudioServiceActivity() {
                     }
                 }
             }, BluetoothProfile.A2DP)
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.d(logTag, "Failed to register A2DP observer", e)
+        }
     }
 
     private fun refreshBtCodecLabel(): String {
@@ -343,7 +351,9 @@ class MainActivity : AudioServiceActivity() {
                 val parts = listOf(codecName, srStr, bitsStr).filter { it.isNotEmpty() }
                 cachedBtCodecLabel = parts.joinToString(" • ")
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.d(logTag, "Failed to read Bluetooth codec status", e)
+        }
         return cachedBtCodecLabel
     }
 
@@ -429,7 +439,9 @@ class MainActivity : AudioServiceActivity() {
         try {
             val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             am.unregisterAudioDeviceCallback(cb)
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.d(logTag, "Failed to unregister audio device callback", e)
+        }
         audioDeviceCallback = null
     }
 
@@ -442,7 +454,9 @@ class MainActivity : AudioServiceActivity() {
                 putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
             }
             sendBroadcast(intent)
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.d(logTag, "Failed to close external audio effect session", e)
+        }
     }
 
     private fun configureBitPerfect(
@@ -546,7 +560,9 @@ class MainActivity : AudioServiceActivity() {
                 } else if (!shouldActivateBitPerfect) {
                     am.clearPreferredMixerAttributes(attrs, dev)
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.d(logTag, "Failed to configure preferred mixer attributes", e)
+            }
         }
 
         val usbDev = inspectUsbDac()
@@ -809,8 +825,6 @@ class MainActivity : AudioServiceActivity() {
             }
     }
 
-    // ── Embedded Local Lyrics Reader (.lrc sidecar + ID3v2 USLT + FLAC Vorbis) ──
-
     private fun readLocalLyrics(uriStr: String?, pathStr: String?): String? {
         if (!pathStr.isNullOrBlank()) {
             val dot = pathStr.lastIndexOf('.')
@@ -820,7 +834,9 @@ class MainActivity : AudioServiceActivity() {
                 try {
                     val txt = lrcFile.readText(Charsets.UTF_8).trim()
                     if (txt.isNotEmpty()) return txt
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    Log.d(logTag, "Failed to read sidecar lyrics: $base.lrc", e)
+                }
             }
         }
 
@@ -1117,8 +1133,9 @@ class MainActivity : AudioServiceActivity() {
             if (target !== src) target.recycle()
             src.recycle()
             out.toByteArray()
-        } catch (_: Exception) {
-            try { src.recycle() } catch (_: Exception) {}
+        } catch (e: Exception) {
+            try { src.recycle() } catch (recycleErr: Exception) { Log.d(logTag, "Bitmap recycle failed", recycleErr) }
+            Log.d(logTag, "Failed to compress artwork bitmap", e)
             null
         }
     }
@@ -1191,7 +1208,9 @@ class MainActivity : AudioServiceActivity() {
                 val bmp = contentResolver.loadThumbnail(uri, Size(maxDim, maxDim), null)
                 val compressed = compressDownscaledBitmap(bmp, maxDim, quality)
                 if (compressed != null && compressed.isNotEmpty()) return compressed
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.d(logTag, "loadThumbnail failed for $uriStr", e)
+            }
         }
 
         // 2. Embedded picture via MediaMetadataRetriever (direct path, context URI, or FD)
@@ -1202,19 +1221,25 @@ class MainActivity : AudioServiceActivity() {
                 try {
                     retriever.setDataSource(uri.path ?: uriStr)
                     loaded = true
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    Log.d(logTag, "setDataSource(path) failed for art: $uriStr", e)
+                }
             } else {
                 try {
                     retriever.setDataSource(this, uri)
                     loaded = true
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    Log.d(logTag, "setDataSource(uri) failed for art: $uriStr", e)
+                }
                 if (!loaded) {
                     try {
                         contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
                             retriever.setDataSource(pfd.fileDescriptor)
                             loaded = true
                         }
-                    } catch (_: Exception) {}
+                    } catch (e: Exception) {
+                        Log.d(logTag, "setDataSource(fd) failed for art: $uriStr", e)
+                    }
                 }
             }
             if (loaded) {
@@ -1224,9 +1249,10 @@ class MainActivity : AudioServiceActivity() {
                     if (out != null && out.isNotEmpty()) return out
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.d(logTag, "Embedded art extraction failed for $uriStr", e)
         } finally {
-            try { retriever.release() } catch (_: Exception) {}
+            try { retriever.release() } catch (e: Exception) { Log.d(logTag, "retriever.release failed", e) }
         }
 
         // 3. Legacy MediaStore albumart URI fallback
@@ -1260,9 +1286,10 @@ class MainActivity : AudioServiceActivity() {
                     bitrateKbps = fmt.getInteger(MediaFormat.KEY_BIT_RATE) / 1000
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.d(logTag, "MediaExtractor tech info failed for $uriStr", e)
         } finally {
-            try { extractor.release() } catch (_: Exception) {}
+            try { extractor.release() } catch (e: Exception) { Log.d(logTag, "extractor.release failed", e) }
         }
 
         if (bitrateKbps <= 0) {
@@ -1276,9 +1303,10 @@ class MainActivity : AudioServiceActivity() {
                 }
                 val br = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull()
                 if (br != null && br > 0) bitrateKbps = br / 1000
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.d(logTag, "MediaMetadataRetriever bitrate lookup failed for $uriStr", e)
             } finally {
-                try { retriever.release() } catch (_: Exception) {}
+                try { retriever.release() } catch (e: Exception) { Log.d(logTag, "retriever.release failed", e) }
             }
         }
 

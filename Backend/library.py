@@ -67,7 +67,8 @@ def compress_picture(raw_bytes: bytes, size: int = THUMBNAIL_SIZE) -> bytes:
         buf = io.BytesIO()
         img.save(buf, format="JPEG", quality=THUMBNAIL_QUALITY, optimize=True)
         return buf.getvalue()
-    except Exception:
+    except Exception as exc:
+        print(f"[LIBRARY] Image compression failed, using original bytes: {exc}")
         return raw_bytes
 
 
@@ -107,8 +108,8 @@ def extract_picture_raw(audio, file_path: str | None = None) -> tuple[bytes | No
                 pic = audio.pictures[0]
                 if getattr(pic, "data", None):
                     return pic.data, getattr(pic, "mime", None) or "image/jpeg"
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[LIBRARY] Embedded artwork read failed for {file_path or '<stream>'}: {exc}")
 
     if file_path:
         cover_path = find_folder_cover_path(file_path)
@@ -118,8 +119,8 @@ def extract_picture_raw(audio, file_path: str | None = None) -> tuple[bytes | No
                     raw = f.read()
                 mime = "image/png" if cover_path.lower().endswith(".png") else "image/jpeg"
                 return raw, mime
-            except OSError:
-                pass
+            except OSError as exc:
+                print(f"[LIBRARY] Folder cover read failed for {cover_path}: {exc}")
     return None, "image/jpeg"
 
 
@@ -192,8 +193,8 @@ def _extract_embedded_lyrics(audio, file_path: str) -> tuple[str | None, str | N
                 text = f.read().strip()
                 if text:
                     return text, "sidecar_lrc"
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[LIBRARY] Sidecar lyrics read failed for {lrc_path}: {exc}")
 
     if not audio:
         return None, None
@@ -223,8 +224,8 @@ def _extract_embedded_lyrics(audio, file_path: str) -> tuple[str | None, str | N
                 text = ""
             if text:
                 return text, "embedded_tag"
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[LIBRARY] Embedded lyrics read failed for {file_path}: {exc}")
 
     return None, None
 
@@ -245,7 +246,8 @@ def extract_metadata(file_path: str, root_music_dir: str) -> dict:
     audio = None
     try:
         audio = mutagen.File(file_path)
-    except Exception:
+    except Exception as exc:
+        print(f"[LIBRARY] Mutagen could not parse {file_path}: {exc}")
         audio = None
 
     tags = getattr(audio, "tags", None) if audio else None
