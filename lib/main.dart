@@ -577,90 +577,85 @@ class _HomePageState extends State<HomePage> {
           bottomNavigationBar: ValueListenableBuilder<Song?>(
             valueListenable: audio.current,
             builder: (context, currentSong, _) {
-              return ColoredBox(
-                color: Colors.black.withValues(alpha: 0.34),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (currentSong != null) MiniPlayer(song: currentSong),
-                      Container(
-                        width: double.infinity,
-                        decoration: BoxDecoration(
-                          border: Border(
-                            top: BorderSide(
-                              color: Colors.white.withValues(alpha: 0.08),
-                            ),
-                          ),
-                        ),
-                        child: Theme(
-                          data: Theme.of(context).copyWith(
-                            splashColor: Colors.transparent,
-                            highlightColor: Colors.transparent,
-                          ),
-                          child: NavigationBar(
-                            backgroundColor: Colors.transparent,
-                            indicatorColor: _kAccent.withValues(alpha: 0.20),
-                            height: isLandscape ? 54 : 68,
-                            labelBehavior: isLandscape
-                                ? NavigationDestinationLabelBehavior
-                                    .onlyShowSelected
-                                : NavigationDestinationLabelBehavior.alwaysShow,
-                            selectedIndex: index,
-                            onDestinationSelected: _switchTab,
-                            destinations: const [
-                              NavigationDestination(
-                                icon: Icon(
-                                  Icons.home_outlined,
-                                  color: Colors.white70,
-                                ),
-                                selectedIcon: Icon(
-                                  Icons.home_rounded,
-                                  color: _kAccent,
-                                ),
-                                label: "Home",
-                              ),
-                              NavigationDestination(
-                                icon: Icon(
-                                  Icons.explore_outlined,
-                                  color: Colors.white70,
-                                ),
-                                selectedIcon: Icon(
-                                  Icons.explore_rounded,
-                                  color: _kAccent,
-                                ),
-                                label: "Explore",
-                              ),
-                              NavigationDestination(
-                                icon: Icon(
-                                  Icons.smartphone_outlined,
-                                  color: Colors.white70,
-                                ),
-                                selectedIcon: Icon(
-                                  Icons.smartphone_rounded,
-                                  color: _kAccent,
-                                ),
-                                label: "Local",
-                              ),
-                              NavigationDestination(
-                                icon: Icon(
-                                  Icons.library_music_outlined,
-                                  color: Colors.white70,
-                                ),
-                                selectedIcon: Icon(
-                                  Icons.library_music_rounded,
-                                  color: _kAccent,
-                                ),
-                                label: "Library",
-                              ),
-                            ],
-                          ),
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (currentSong != null) MiniPlayer(song: currentSong),
+                  Container(
+                    width: double.infinity,
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.34),
+                      border: Border(
+                        top: BorderSide(
+                          color: Colors.white.withValues(alpha: 0.08),
                         ),
                       ),
-                    ],
+                    ),
+                    child: Theme(
+                      data: Theme.of(context).copyWith(
+                        splashColor: Colors.transparent,
+                        highlightColor: Colors.transparent,
+                      ),
+                      child: NavigationBar(
+                        backgroundColor: Colors.transparent,
+                        indicatorColor: _kAccent.withValues(alpha: 0.20),
+                        height: isLandscape ? 54 : 68,
+                        labelBehavior: isLandscape
+                            ? NavigationDestinationLabelBehavior
+                                .onlyShowSelected
+                            : NavigationDestinationLabelBehavior.alwaysShow,
+                        selectedIndex: index,
+                        onDestinationSelected: _switchTab,
+                        destinations: const [
+                          NavigationDestination(
+                            icon: Icon(
+                              Icons.home_outlined,
+                              color: Colors.white70,
+                            ),
+                            selectedIcon: Icon(
+                              Icons.home_rounded,
+                              color: _kAccent,
+                            ),
+                            label: "Home",
+                          ),
+                          NavigationDestination(
+                            icon: Icon(
+                              Icons.explore_outlined,
+                              color: Colors.white70,
+                            ),
+                            selectedIcon: Icon(
+                              Icons.explore_rounded,
+                              color: _kAccent,
+                            ),
+                            label: "Explore",
+                          ),
+                          NavigationDestination(
+                            icon: Icon(
+                              Icons.smartphone_outlined,
+                              color: Colors.white70,
+                            ),
+                            selectedIcon: Icon(
+                              Icons.smartphone_rounded,
+                              color: _kAccent,
+                            ),
+                            label: "Local",
+                          ),
+                          NavigationDestination(
+                            icon: Icon(
+                              Icons.library_music_outlined,
+                              color: Colors.white70,
+                            ),
+                            selectedIcon: Icon(
+                              Icons.library_music_rounded,
+                              color: _kAccent,
+                            ),
+                            label: "Library",
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
+                ],
               );
             },
           ),

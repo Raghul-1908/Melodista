@@ -65,7 +65,8 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
   Stream<PlayerState> get playerStateStream => _stateCtrl.stream;
   Duration? get duration => player.duration;
   Duration get position => player.position;
-  bool get playing => player.playing;
+  bool _pauseFading = false;
+  bool get playing => !_pauseFading && player.playing;
 
   StreamSubscription<PlaybackEvent>? _eventSub;
   StreamSubscription<bool>? _playingSub;
@@ -139,7 +140,7 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
       },
     );
     _playingSub = p.playingStream.listen(
-      (isPlaying) => _publish(playingOverride: isPlaying),
+      (isPlaying) => _publish(playingOverride: _pauseFading ? false : isPlaying),
     );
     _durSub = p.durationStream.listen((d) {
       if (_stopping) return;
@@ -158,7 +159,11 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
       }
     });
     _stateSub = p.playerStateStream.listen((st) {
-      if (!_stateCtrl.isClosed) _stateCtrl.add(st);
+      if (!_stateCtrl.isClosed) {
+        _stateCtrl.add(
+          _pauseFading ? PlayerState(false, st.processingState) : st,
+        );
+      }
     });
     _posSub = p.positionStream.listen((pos) {
       if (!_posCtrl.isClosed) _posCtrl.add(pos);
@@ -325,6 +330,7 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
 
   void _cancelVolFade() {
     _volFadeSeq++;
+    _pauseFading = false;
     _volFadeTimer?.cancel();
     _volFadeTimer = null;
     final pending = _pendingPauseCompleter;
@@ -660,7 +666,7 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
   void _publish({bool? playingOverride}) {
     if (_stopping) return;
     final p = player;
-    final isPlaying = playingOverride ?? p.playing;
+    final isPlaying = playingOverride ?? (!_pauseFading && p.playing);
     playbackState.add(
       PlaybackState(
         controls: [
@@ -715,6 +721,10 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
     }
     final targetVol = _targetVolume.clamp(0.0, 1.0);
     if (p.playing && p.processingState != ProcessingState.idle) {
+      if (!_stateCtrl.isClosed) {
+        _stateCtrl.add(PlayerState(true, p.processingState));
+      }
+      _publish(playingOverride: true);
       final startVol = p.volume.clamp(0.0, 1.0);
       if (startVol >= targetVol - 0.01) return;
       _startVolumeFade(
@@ -778,6 +788,12 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
     final fadeSeq = ++_volFadeSeq;
     final completer = Completer<void>();
     _pendingPauseCompleter = completer;
+    _pauseFading = true;
+    // Flip play/pause UI and notification immediately while fading out over 3s.
+    if (!_stateCtrl.isClosed) {
+      _stateCtrl.add(PlayerState(false, p.processingState));
+    }
+    _publish(playingOverride: false);
     // Immediately cut volume to 50% for instant pause feedback, then fade to 0 over 3s.
     final halfVol = startVol * 0.50;
     unawaited(p.setVolume(halfVol));
@@ -807,6 +823,7 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
               unawaited(p.setVolume(_targetVolume.clamp(0.0, 1.0)));
             }
           } finally {
+            if (fadeSeq == _volFadeSeq) _pauseFading = false;
             if (_pendingPauseCompleter == completer) {
               _pendingPauseCompleter = null;
             }
