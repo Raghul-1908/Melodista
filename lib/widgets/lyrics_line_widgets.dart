@@ -94,7 +94,6 @@ class _LyricsActiveLineState extends State<LyricsActiveLine> {
     _VisualRow row,
     int totalChars,
     TextStyle baseStyle,
-    double heldGlow,
   ) {
     final charCursor = widget.progress * math.max(1, totalChars);
     final rowProg = ((charCursor - row.gStart) / row.gLen).clamp(0.0, 1.0);
@@ -108,20 +107,10 @@ class _LyricsActiveLineState extends State<LyricsActiveLine> {
         color: Colors.transparent,
         shadows: [
           Shadow(
-            color: Colors.black.withValues(alpha: 0.36),
+            color: Colors.black.withValues(alpha: 0.34),
             blurRadius: 8,
             offset: const Offset(0, 2),
           ),
-          if (rowProg > 0.02 && rowProg < 1.0)
-            Shadow(
-              color: _goldGlow.withValues(alpha: 0.20 + 0.34 * heldGlow),
-              blurRadius: 11 + 14 * heldGlow,
-            )
-          else if (rowProg >= 1.0 && heldGlow > 0.02)
-            Shadow(
-              color: _goldGlow.withValues(alpha: 0.32 * heldGlow),
-              blurRadius: 12 + 12 * heldGlow,
-            ),
         ],
       ),
     );
@@ -139,11 +128,7 @@ class _LyricsActiveLineState extends State<LyricsActiveLine> {
         row.text,
         maxLines: 1,
         softWrap: false,
-        style: baseStyle.copyWith(
-          color: heldGlow > 0.05
-              ? Color.lerp(_warmWhite, _goldGlow, heldGlow * 0.24)
-              : _warmWhite,
-        ),
+        style: baseStyle.copyWith(color: _warmWhite),
       );
     } else {
       final lead = rowProg * (1.0 + feather) - feather * 0.5;
@@ -189,10 +174,6 @@ class _LyricsActiveLineState extends State<LyricsActiveLine> {
     final effectiveSize =
         widget.fontSize + (widget.isSecondaryOverlap ? 0 : 2);
     final align = widget.centered ? TextAlign.center : TextAlign.left;
-    final reduce = MediaQuery.disableAnimationsOf(context);
-    final hold = widget.karaokeWordGlow && !reduce
-        ? widget.heldGlow.clamp(0.0, 1.0)
-        : 0.0;
 
     final baseStyle = TextStyle(
       fontSize: effectiveSize,
@@ -210,10 +191,6 @@ class _LyricsActiveLineState extends State<LyricsActiveLine> {
                 alpha: widget.isSecondaryOverlap ? 0.88 : 1.0,
               ),
               shadows: [
-                Shadow(
-                  color: _goldGlow.withValues(alpha: 0.22),
-                  blurRadius: 12,
-                ),
                 Shadow(
                   color: Colors.black.withValues(alpha: 0.36),
                   blurRadius: 8,
@@ -238,7 +215,7 @@ class _LyricsActiveLineState extends State<LyricsActiveLine> {
                     : CrossAxisAlignment.start,
                 children: [
                   for (final row in rows)
-                    _buildSweepRow(row, totalChars, baseStyle, hold),
+                    _buildSweepRow(row, totalChars, baseStyle),
                 ],
               );
             },
@@ -247,21 +224,7 @@ class _LyricsActiveLineState extends State<LyricsActiveLine> {
     return RepaintBoundary(
       child: Opacity(
         opacity: widget.isSecondaryOverlap ? 0.88 : 1.0,
-        child: Transform.translate(
-          offset: Offset(0, -2.0 * hold),
-          child: TweenAnimationBuilder<double>(
-            tween: Tween(begin: 0.96, end: 1.0),
-            duration: Duration(milliseconds: reduce ? 0 : 460),
-            curve: const Cubic(0.22, 1.0, 0.36, 1.0),
-            builder: (_, scale, child) => Transform.scale(
-              alignment:
-                  widget.centered ? Alignment.center : Alignment.centerLeft,
-              scale: scale,
-              child: child,
-            ),
-            child: content,
-          ),
-        ),
+        child: content,
       ),
     );
   }

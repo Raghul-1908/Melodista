@@ -1043,6 +1043,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 title: 'Waveform Bar Density',
                 current: AppSettings.waveBarDensity,
                 options: const [
+                  (1, 'Ultra Wide (1 / sec)'),
                   (2, 'Wide Bars (2 / sec)'),
                   (3, 'Balanced (3 / sec)'),
                   (4, 'Fine Detail (4 / sec)'),
@@ -1052,6 +1053,23 @@ class _SettingsPageState extends State<SettingsPage> {
                   v,
                   (x) => AppSettings.waveBarDensity = x,
                 ),
+              ),
+              _sliderTile(
+                title: 'Waveform Height',
+                subtitle: 'Adjust the height of the moving waveform scrubber',
+                value: AppSettings.waveHeight,
+                min: 48.0,
+                max: 128.0,
+                divisions: 16,
+                badge: '${AppSettings.waveHeight.round()} px',
+                onChanged: (v) async {
+                  await AppSettings.setDouble(
+                    's_wave_height',
+                    v,
+                    (x) => AppSettings.waveHeight = x,
+                  );
+                  if (mounted) setState(() {});
+                },
               ),
               _choiceTile<double>(
                 title: 'Ambient Album-Art Tint',

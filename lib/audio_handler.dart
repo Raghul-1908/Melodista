@@ -778,8 +778,11 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
     final fadeSeq = ++_volFadeSeq;
     final completer = Completer<void>();
     _pendingPauseCompleter = completer;
-    const steps = 10;
-    const stepMs = 25;
+    // Immediately cut volume to 50% for instant pause feedback, then fade to 0 over 3s.
+    final halfVol = startVol * 0.50;
+    unawaited(p.setVolume(halfVol));
+    const steps = 60;
+    const stepMs = 50;
     var step = 0;
     _volFadeTimer = Timer.periodic(const Duration(milliseconds: stepMs), (timer) {
       if (fadeSeq != _volFadeSeq || _stopping || p != player) {
@@ -790,7 +793,7 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
       }
       step++;
       final t = (step / steps).clamp(0.0, 1.0);
-      final gain = startVol * math.cos(t * math.pi / 2);
+      final gain = halfVol * math.cos(t * math.pi / 2);
       unawaited(p.setVolume(gain));
       if (step >= steps) {
         timer.cancel();

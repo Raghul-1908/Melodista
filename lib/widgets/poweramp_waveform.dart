@@ -10,15 +10,8 @@ String _fmt(Duration d) {
   return '$m:$s';
 }
 
-String _fmtSigned(int deltaMs) {
-  final sign = deltaMs >= 0 ? '+' : '-';
-  final abs = Duration(milliseconds: deltaMs.abs());
-  return '$sign${_fmt(abs)}';
-}
-
 /// Center-anchored moving waveform scrubber with animated seek glide,
-/// Gaussian bar magnification during drag, glowing needle pulse, and
-/// a floating time-delta pill.
+/// Gaussian bar magnification during drag, and glowing needle pulse.
 class MelodistaMovingWave extends StatefulWidget {
   const MelodistaMovingWave({
     super.key,
@@ -47,7 +40,6 @@ class _MelodistaMovingWaveState extends State<MelodistaMovingWave>
   double _smoothMs = 0;
   DateTime _lastAnchor = DateTime.now();
   double? _scrubMs;
-  double _scrubOriginMs = 0;
   double? _pendingSeekMs;
   DateTime _pendingSeekAt = DateTime.now();
   int _lastHapticBucket = -1;
@@ -78,7 +70,14 @@ class _MelodistaMovingWaveState extends State<MelodistaMovingWave>
       reverseDuration: const Duration(milliseconds: 460),
     );
     _rebuildBars();
+    AppSettings.revision.addListener(_onSettingsChanged);
     _ticker = createTicker((_) => _onTick())..start();
+  }
+
+  void _onSettingsChanged() {
+    if (!mounted) return;
+    _rebuildBars();
+    setState(() {});
   }
 
   void _startGlide(double targetMs) {
@@ -197,7 +196,7 @@ class _MelodistaMovingWaveState extends State<MelodistaMovingWave>
     _lastDurSec = widget.duration.inSeconds;
     _lastDensity = density;
     final secs = max(30, _lastDurSec);
-    final count = (secs * density).clamp(90, 2400);
+    final count = (secs * density).clamp(30, 2400);
     final rng = Random(widget.seed.hashCode);
     var prev = 0.5;
     _bars = List.generate(count, (_) {
@@ -210,6 +209,7 @@ class _MelodistaMovingWaveState extends State<MelodistaMovingWave>
 
   @override
   void dispose() {
+    AppSettings.revision.removeListener(_onSettingsChanged);
     _ticker.dispose();
     _scrubCtrl.dispose();
     _seekGlowCtrl.dispose();
@@ -221,172 +221,100 @@ class _MelodistaMovingWaveState extends State<MelodistaMovingWave>
     final totalMs = max(1, widget.duration.inMilliseconds);
     final activeMs = (_scrubMs ?? _smoothMs).clamp(0.0, totalMs.toDouble());
     final windowMs = AppSettings.waveWindowSec * 1000.0;
+    final waveHeight = AppSettings.waveHeight.clamp(48.0, 128.0);
     final scrubbing = _scrubMs != null;
-    final deltaMs = scrubbing ? (_scrubMs! - _scrubOriginMs).round() : 0;
-    final reduce = MediaQuery.disableAnimationsOf(context);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         SizedBox(
-          height: 70,
+          height: waveHeight,
           child: LayoutBuilder(
             builder: (context, box) {
               final width = max(1.0, box.maxWidth);
-              return Stack(
-                clipBehavior: Clip.none,
-                alignment: Alignment.center,
-                children: [
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTapUp: (d) {
-                      if (widget.duration.inMilliseconds <= 0) return;
-                      final offsetFromCenter = d.localPosition.dx - width / 2;
-                      final delta = (offsetFromCenter / width) * windowMs;
-                      final target =
-                          (activeMs + delta).clamp(0.0, totalMs.toDouble());
-                      final now = DateTime.now();
-                      HapticFeedback.selectionClick();
-                      setState(() {
-                        _pendingSeekMs = target;
-                        _pendingSeekAt = now;
-                        _lastAnchor = now;
-                        _startGlide(target);
-                      });
-                      widget.onSeek(Duration(milliseconds: target.round()));
-                    },
-                    onHorizontalDragStart: (_) {
-                      if (widget.duration.inMilliseconds <= 0) return;
-                      _gliding = false;
-                      _scrubOriginMs = activeMs;
-                      _lastHapticBucket = (activeMs / 10000).floor();
-                      _scrubCtrl.forward();
-                      _seekGlowCtrl.forward();
-                      setState(() => _scrubMs = activeMs);
-                    },
-                    onHorizontalDragUpdate: (d) {
-                      if (widget.duration.inMilliseconds <= 0) return;
-                      final delta = -(d.delta.dx / width) * windowMs;
-                      final next = ((_scrubMs ?? activeMs) + delta)
-                          .clamp(0.0, totalMs.toDouble());
-                      final bucket = (next / 10000).floor();
-                      if (bucket != _lastHapticBucket) {
-                        _lastHapticBucket = bucket;
-                        HapticFeedback.selectionClick();
-                      }
-                      setState(() => _scrubMs = next);
-                    },
-                    onHorizontalDragEnd: (_) {
-                      if (_scrubMs != null) {
-                        final commit = _scrubMs!.round();
-                        final now = DateTime.now();
-                        HapticFeedback.lightImpact();
-                        setState(() {
-                          _smoothMs = commit.toDouble();
-                          _pendingSeekMs = commit.toDouble();
-                          _pendingSeekAt = now;
-                          _lastAnchor = now;
-                          _scrubMs = null;
-                        });
-                        _scrubCtrl.reverse();
-                        _seekGlowCtrl.reverse();
-                        widget.onSeek(Duration(milliseconds: commit));
-                      }
-                    },
-                    onHorizontalDragCancel: () {
-                      if (_scrubMs != null) {
-                        _scrubCtrl.reverse();
-                        _seekGlowCtrl.reverse();
-                        setState(() => _scrubMs = null);
-                      }
-                    },
-                    onVerticalDragUpdate: (_) {},
-                    child: RepaintBoundary(
-                      child: AnimatedBuilder(
-                        animation: Listenable.merge([_scrubCtrl, _seekGlowCtrl]),
-                        builder: (_, _) => ClipRect(
-                          child: CustomPaint(
-                            size: Size(width, 70),
-                            painter: _MovingWavePainter(
-                              bars: _bars,
-                              currentMs: activeMs,
-                              totalMs: totalMs.toDouble(),
-                              windowMs: windowMs,
-                              scrubStrength:
-                                  Curves.easeOutCubic.transform(_scrubCtrl.value),
-                              glowStrength: Curves.easeOutCubic
-                                  .transform(_seekGlowCtrl.value),
-                            ),
-                          ),
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapUp: (d) {
+                  if (widget.duration.inMilliseconds <= 0) return;
+                  final offsetFromCenter = d.localPosition.dx - width / 2;
+                  final delta = (offsetFromCenter / width) * windowMs;
+                  final target =
+                      (activeMs + delta).clamp(0.0, totalMs.toDouble());
+                  final now = DateTime.now();
+                  HapticFeedback.selectionClick();
+                  setState(() {
+                    _pendingSeekMs = target;
+                    _pendingSeekAt = now;
+                    _lastAnchor = now;
+                    _startGlide(target);
+                  });
+                  widget.onSeek(Duration(milliseconds: target.round()));
+                },
+                onHorizontalDragStart: (_) {
+                  if (widget.duration.inMilliseconds <= 0) return;
+                  _gliding = false;
+                  _lastHapticBucket = (activeMs / 10000).floor();
+                  _scrubCtrl.forward();
+                  _seekGlowCtrl.forward();
+                  setState(() => _scrubMs = activeMs);
+                },
+                onHorizontalDragUpdate: (d) {
+                  if (widget.duration.inMilliseconds <= 0) return;
+                  final delta = -(d.delta.dx / width) * windowMs;
+                  final next = ((_scrubMs ?? activeMs) + delta)
+                      .clamp(0.0, totalMs.toDouble());
+                  final bucket = (next / 10000).floor();
+                  if (bucket != _lastHapticBucket) {
+                    _lastHapticBucket = bucket;
+                    HapticFeedback.selectionClick();
+                  }
+                  setState(() => _scrubMs = next);
+                },
+                onHorizontalDragEnd: (_) {
+                  if (_scrubMs != null) {
+                    final commit = _scrubMs!.round();
+                    final now = DateTime.now();
+                    HapticFeedback.lightImpact();
+                    setState(() {
+                      _smoothMs = commit.toDouble();
+                      _pendingSeekMs = commit.toDouble();
+                      _pendingSeekAt = now;
+                      _lastAnchor = now;
+                      _scrubMs = null;
+                    });
+                    _scrubCtrl.reverse();
+                    _seekGlowCtrl.reverse();
+                    widget.onSeek(Duration(milliseconds: commit));
+                  }
+                },
+                onHorizontalDragCancel: () {
+                  if (_scrubMs != null) {
+                    _scrubCtrl.reverse();
+                    _seekGlowCtrl.reverse();
+                    setState(() => _scrubMs = null);
+                  }
+                },
+                onVerticalDragUpdate: (_) {},
+                child: RepaintBoundary(
+                  child: AnimatedBuilder(
+                    animation: Listenable.merge([_scrubCtrl, _seekGlowCtrl]),
+                    builder: (_, _) => ClipRect(
+                      child: CustomPaint(
+                        size: Size(width, waveHeight),
+                        painter: _MovingWavePainter(
+                          bars: _bars,
+                          currentMs: activeMs,
+                          totalMs: totalMs.toDouble(),
+                          windowMs: windowMs,
+                          scrubStrength:
+                              Curves.easeOutCubic.transform(_scrubCtrl.value),
+                          glowStrength: Curves.easeOutCubic
+                              .transform(_seekGlowCtrl.value),
                         ),
                       ),
                     ),
                   ),
-                  Positioned(
-                    top: -26,
-                    child: IgnorePointer(
-                      child: AnimatedOpacity(
-                        opacity: scrubbing ? 1.0 : 0.0,
-                        duration: Duration(milliseconds: reduce ? 0 : 180),
-                        curve: Curves.easeOutCubic,
-                        child: AnimatedScale(
-                          scale: scrubbing ? 1.0 : 0.86,
-                          duration: Duration(milliseconds: reduce ? 0 : 220),
-                          curve: const Cubic(0.22, 1.0, 0.36, 1.0),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 11,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xE816161C),
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: const Color(0xFFFFD78A)
-                                    .withValues(alpha: 0.34),
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.45),
-                                  blurRadius: 12,
-                                  offset: const Offset(0, 4),
-                                ),
-                              ],
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  _fmt(Duration(milliseconds: activeMs.round())),
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w800,
-                                    fontFeatures: [FontFeature.tabularFigures()],
-                                  ),
-                                ),
-                                if (deltaMs.abs() >= 1000) ...[
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    _fmtSigned(deltaMs),
-                                    style: const TextStyle(
-                                      color: Color(0xFFFFD78A),
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                      fontFeatures: [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               );
             },
           ),
@@ -408,11 +336,11 @@ class _MelodistaMovingWaveState extends State<MelodistaMovingWave>
               ),
               Text(
                 '-${_fmt(Duration(milliseconds: max(0, totalMs - activeMs.round())))}',
-                style: const TextStyle(
-                  color: Colors.white38,
+                style: TextStyle(
+                  color: scrubbing ? Colors.white60 : Colors.white38,
                   fontSize: 11.5,
                   fontWeight: FontWeight.w600,
-                  fontFeatures: [FontFeature.tabularFigures()],
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
             ],
@@ -450,7 +378,7 @@ class _MovingWavePainter extends CustomPainter {
     final halfMax = size.height / 2 - 9;
 
     final msPerBar = totalMs / bars.length;
-    final barWidth = max(2.2, min(4.0, msPerBar * pxPerMs * 0.60));
+    final barWidth = max(2.4, min(9.5, msPerBar * pxPerMs * 0.56));
 
     final paint = Paint()
       ..strokeWidth = barWidth

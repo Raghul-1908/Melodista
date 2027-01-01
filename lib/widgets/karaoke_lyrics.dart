@@ -315,9 +315,13 @@ class _FullScreenLyricsViewState extends State<FullScreenLyricsView>
     }
   }
 
-  void _scrollToActiveLine(int index, {bool instant = false}) {
+  void _scrollToActiveLine(
+    int index, {
+    bool instant = false,
+    int retries = 2,
+  }) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || index != _lastActive || _userScrolling) return;
       final useInstant = instant || _disableAnimations;
       final target = _activeKey.currentContext;
       if (target != null) {
@@ -326,24 +330,24 @@ class _FullScreenLyricsViewState extends State<FullScreenLyricsView>
           target,
           alignment: 0.31,
           duration:
-              useInstant ? Duration.zero : const Duration(milliseconds: 620),
+              useInstant ? Duration.zero : const Duration(milliseconds: 580),
           curve: const Cubic(0.22, 1.0, 0.36, 1.0),
         );
         return;
       }
       if (_scrollCtrl.hasClients && _resolved.isNotEmpty) {
-        final estItemH = (AppSettings.lyricsFontSize * 2.55) + 22.0;
-        final desired = (index * estItemH - _scrollCtrl.position.viewportDimension * 0.24)
-            .clamp(0.0, _scrollCtrl.position.maxScrollExtent);
+        final pos = _scrollCtrl.position;
+        final totalItems = _resolved.length;
+        // Use measured average extent when available so seeks/skips land accurately.
+        final avgExtent = (pos.maxScrollExtent + pos.viewportDimension * 0.45) /
+            math.max(1, totalItems);
+        final desired = (index * avgExtent - pos.viewportDimension * 0.28)
+            .clamp(0.0, pos.maxScrollExtent);
         _didInitialScroll = true;
-        if (useInstant) {
-          _scrollCtrl.jumpTo(desired);
-        } else {
-          _scrollCtrl.animateTo(
-            desired,
-            duration: const Duration(milliseconds: 620),
-            curve: const Cubic(0.22, 1.0, 0.36, 1.0),
-          );
+        _scrollCtrl.jumpTo(desired);
+        // After jumping near the unmounted line, retry once it builds to lock precisely on it.
+        if (retries > 0) {
+          _scrollToActiveLine(index, instant: instant, retries: retries - 1);
         }
       }
     });
@@ -617,9 +621,13 @@ class _FullScreenLyricsViewState extends State<FullScreenLyricsView>
                                   _userScrolling = true;
                                   _scrollResumeTimer?.cancel();
                                   _scrollResumeTimer = Timer(
-                                    const Duration(milliseconds: 3400),
+                                    const Duration(milliseconds: 3000),
                                     () {
-                                      if (mounted) _userScrolling = false;
+                                      if (!mounted) return;
+                                      _userScrolling = false;
+                                      if (_lastActive >= 0) {
+                                        _scrollToActiveLine(_lastActive);
+                                      }
                                     },
                                   );
                                 } else if (n is OverscrollNotification &&
@@ -659,6 +667,10 @@ class _FullScreenLyricsViewState extends State<FullScreenLyricsView>
                                             _userScrolling = false;
                                             _scrollResumeTimer?.cancel();
                                             audio.seek(line.source.time);
+                                            _lastActive = i;
+                                            _activeKey = GlobalKey();
+                                            _activeIndex.value = i;
+                                            _scrollToActiveLine(i);
                                           },
                                           onLongPress: () {
                                             Clipboard.setData(

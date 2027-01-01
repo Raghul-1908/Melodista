@@ -78,7 +78,8 @@ class AppSettings {
 
   // Player, Waveform & Display
   static int waveWindowSec = 45; // 30, 45, 60
-  static int waveBarDensity = 3; // 2, 3, 4 bars/sec
+  static int waveBarDensity = 3; // 1, 2, 3, 4 bars/sec
+  static double waveHeight = 70.0; // 48.0..128.0 px
   static double ambientIntensity = 0.55; // 0.0..0.85
   static double playerBlurSigma = 26.0; // 6.0..50.0
   static double playerTitleSize = 22.0; // 16.0..32.0
@@ -140,7 +141,8 @@ class AppSettings {
     skipPrevThresholdSec = p.getInt('s_prev_thresh') ?? 3;
 
     waveWindowSec = p.getInt('s_wave_window') ?? 45;
-    waveBarDensity = p.getInt('s_wave_density') ?? 3;
+    waveBarDensity = (p.getInt('s_wave_density') ?? 3).clamp(1, 4);
+    waveHeight = (p.getDouble('s_wave_height') ?? 70.0).clamp(48.0, 128.0);
     ambientIntensity = p.getDouble('s_ambient') ?? 0.55;
     playerBlurSigma = (p.getDouble('s_player_blur') ?? 26.0).clamp(6.0, 50.0);
     playerTitleSize =
@@ -272,6 +274,7 @@ class AppSettings {
       's_prev_thresh',
       's_wave_window',
       's_wave_density',
+      's_wave_height',
       's_ambient',
       's_player_blur',
       's_player_title_sz',
@@ -326,6 +329,7 @@ class AppSettings {
     skipPrevThresholdSec = 3;
     waveWindowSec = 45;
     waveBarDensity = 3;
+    waveHeight = 70.0;
     ambientIntensity = 0.55;
     playerBlurSigma = 26.0;
     playerTitleSize = 22.0;
