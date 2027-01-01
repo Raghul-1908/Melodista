@@ -654,7 +654,9 @@ class _SettingsPageState extends State<SettingsPage> {
                               "${Config.baseUrl}/user/settings?token=$token&hifi=$v",
                             ),
                           );
-                        } catch (_) {}
+                        } catch (e) {
+                          debugPrint('[Settings] failed to sync hifi setting: $e');
+                        }
                       }
                     },
                   ),

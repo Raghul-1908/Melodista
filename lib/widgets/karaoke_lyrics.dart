@@ -936,11 +936,7 @@ class _LyricState {
   const _LyricState(this.activeIndex, this.activeProgress);
 }
 
-/// Full-screen immersive lyrics view:
-/// - Rich saturated blurred album-art atmospheric backdrop
-/// - Clean header with layout toggle, inline sync nudge, refresh & close
-/// - Top & bottom ShaderMask edge fades + floating bold typography
-/// - Exact word-to-character sweep with subtle logarithmic per-letter bob
+/// Full-screen lyrics view with blurred album-art backdrop and word-level sweep.
 class FullScreenLyricsView extends StatefulWidget {
   const FullScreenLyricsView({
     super.key,
@@ -1074,7 +1070,9 @@ class _FullScreenLyricsViewState extends State<FullScreenLyricsView>
         _tintA = _boostSaturation(scheme.primary, 0.72, 0.24);
         _tintB = _boostSaturation(scheme.tertiary, 0.65, 0.16);
       });
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[Lyrics] failed to extract backdrop palette: $e');
+    }
   }
 
   Color _boostSaturation(Color base, double targetSat, double targetLight) {

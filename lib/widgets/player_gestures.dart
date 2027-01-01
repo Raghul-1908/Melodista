@@ -5,10 +5,7 @@ import '../api.dart';
 const _minHorizDrag = 64.0, _minHorizVelocity = 500.0, _edgeMargin = 24.0;
 const _minVertSwipe = 48.0, _minVertVelocity = 380.0;
 
-/// Deliberate artwork gestures:
-/// - Swipe left/right -> next/previous track (requires distance + velocity, ignores edges)
-/// - Swipe up on artwork -> open lyrics
-/// - Double-tap left/right half -> seek -/+ N seconds
+/// Gesture wrapper for artwork: horizontal swipe skips, swipe up opens lyrics, double-tap seeks.
 class PlayerGestures extends StatefulWidget {
   const PlayerGestures({
     super.key,

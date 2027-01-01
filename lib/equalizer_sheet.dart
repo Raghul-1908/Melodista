@@ -13,13 +13,7 @@ const _reverbLabels = [
   (5, 'Plate'),
 ];
 
-/// Clean, lean Amplifier DSP Studio with only genuinely audible controls:
-/// - Standard vs Exclusive (bit-perfect bypass) toggle
-/// - 10-Band ISO Graphic EQ + presets + glowing spline curve
-/// - Unified Preamp / Gain Boost (-6..+15 dB)
-/// - Hardware Bass Boost (0..100%)
-/// - Stereo Widener / Virtualizer (0..100%)
-/// - Room Reverb
+/// Amplifier DSP sheet for EQ, preamp boost, bass boost, virtualizer, and output mode.
 class EqualizerSheet extends StatefulWidget {
   const EqualizerSheet({
     super.key,

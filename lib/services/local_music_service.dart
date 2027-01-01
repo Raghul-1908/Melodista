@@ -63,14 +63,14 @@ class LocalMusicService {
     ]);
   }
 
-  // ── Folder & Format filtering ──────────────────────────────────────────────
-
   static Future<void> _loadFolderFilter() async {
     try {
       final p = await SharedPreferences.getInstance();
       selectedFolders.value = (p.getStringList('local_folders') ?? []).toSet();
       selectedFormat.value = p.getString('local_format') ?? 'ALL';
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[LocalMusic] failed to load folder filter: $e');
+    }
   }
 
   static Future<void> setSelectedFolders(Set<String> folders) async {
@@ -78,7 +78,9 @@ class LocalMusicService {
     try {
       final p = await SharedPreferences.getInstance();
       await p.setStringList('local_folders', folders.toList());
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[LocalMusic] failed to save folder filter: $e');
+    }
   }
 
   static Future<void> setSelectedFormat(String format) async {
@@ -87,7 +89,9 @@ class LocalMusicService {
     try {
       final p = await SharedPreferences.getInstance();
       await p.setString('local_format', selectedFormat.value);
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[LocalMusic] failed to save format filter: $e');
+    }
   }
 
   static String normalizedFormat(Song song) {
@@ -164,8 +168,6 @@ class LocalMusicService {
         .where((s) => matchesFormat(s, fmt))
         .toList();
   }
-
-  // ── On-device MediaStore scanning ──────────────────────────────────────────
 
   static Future<bool> hasPermission() async {
     if (!Platform.isAndroid) return false;
@@ -298,11 +300,11 @@ class LocalMusicService {
         }
         return enriched;
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[LocalMusic] failed to load tech info: $e');
+    }
     return song;
   }
-
-  // ── Offline server track downloads ─────────────────────────────────────────
 
   static Future<String> _getOfflineDir() async {
     if (_offlineDir != null) return _offlineDir!;
@@ -313,7 +315,9 @@ class LocalMusicService {
           _offlineDir = d;
           return d;
         }
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('[Offline] getOfflineDir failed: $e');
+      }
     }
     final fallback =
         Directory('${Directory.systemTemp.path}/melodista_offline');
@@ -329,7 +333,9 @@ class LocalMusicService {
         try {
           final f = File(s.localPath!);
           if (f.existsSync()) total += await f.length();
-        } catch (_) {}
+        } catch (e) {
+          debugPrint('[Offline] failed to stat ${s.localPath}: $e');
+        }
       }
     }
     return total;
@@ -341,7 +347,9 @@ class LocalMusicService {
         try {
           final f = File(s.localPath!);
           if (f.existsSync()) await f.delete();
-        } catch (_) {}
+        } catch (e) {
+          debugPrint('[Offline] failed to delete ${s.localPath}: $e');
+        }
       }
     }
     downloadedSongs.value = [];
@@ -462,14 +470,14 @@ class LocalMusicService {
       try {
         final f = File(existing!.localPath!);
         if (f.existsSync()) await f.delete();
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('[Offline] failed to delete ${existing!.localPath}: $e');
+      }
     }
     downloadedSongs.value =
         downloadedSongs.value.where((s) => s.sid != sid).toList();
     await _saveDownloadsIndex();
   }
-
-  // ── Recently Played ────────────────────────────────────────────────────────
 
   static Future<void> _loadRecents() async {
     try {
@@ -478,7 +486,9 @@ class LocalMusicService {
       recentSongs.value = raw
           .map((e) => Song.fromJson(jsonDecode(e) as Map<String, dynamic>))
           .toList();
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[LocalMusic] failed to load recents: $e');
+    }
   }
 
   static Future<void> recordRecent(Song song) async {
@@ -493,16 +503,18 @@ class LocalMusicService {
         'recent_songs',
         updated.map((s) => jsonEncode(s.toJson())).toList(),
       );
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[LocalMusic] failed to save recents: $e');
+    }
   }
-
-  // ── Favorites / Liked Songs ────────────────────────────────────────────────
 
   static Future<void> _loadFavorites() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       favoriteSids.value = (prefs.getStringList('favorite_sids') ?? []).toSet();
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[LocalMusic] failed to load favorites: $e');
+    }
   }
 
   static bool isFavorite(String sid) => favoriteSids.value.contains(sid);
@@ -519,18 +531,18 @@ class LocalMusicService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setStringList('favorite_sids', next.toList());
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[LocalMusic] failed to save favorites: $e');
+    }
     return added;
   }
 
-  // ── Local lyrics: embedded USLT/FLAC + .lrc FIRST -> server -> lrclib ──────
-
+  // Checks sidecar .lrc and embedded tags first, then backend server, then LRCLIB.
   static Future<String?> loadLocalLyrics(
     Song song, {
     bool forceRemote = false,
   }) async {
     if (!forceRemote) {
-      // 1. Check sidecar .lrc next to localPath or file:// localUri first
       final candidatePaths = <String>[];
       if (song.localPath != null && song.localPath!.isNotEmpty) {
         candidatePaths.add(song.localPath!);
@@ -541,7 +553,9 @@ class LocalMusicService {
           if (filePath.isNotEmpty && !candidatePaths.contains(filePath)) {
             candidatePaths.add(filePath);
           }
-        } catch (_) {}
+        } catch (e) {
+          debugPrint('[LocalLyrics] invalid file URI ${song.localUri}: $e');
+        }
       }
       for (final p in candidatePaths) {
         final dot = p.lastIndexOf('.');
@@ -551,11 +565,12 @@ class LocalMusicService {
           try {
             final txt = await lrcFile.readAsString();
             if (txt.trim().isNotEmpty) return txt.trim();
-          } catch (_) {}
+          } catch (e) {
+            debugPrint('[LocalLyrics] failed to read $base.lrc: $e');
+          }
         }
       }
 
-      // 2. Native reader checks embedded ID3v2 USLT + FLAC Vorbis LYRICS
       if (Platform.isAndroid) {
         try {
           final embedded = await _channel.invokeMethod<String>(
@@ -565,7 +580,9 @@ class LocalMusicService {
           if (embedded != null && embedded.trim().isNotEmpty) {
             return embedded.trim();
           }
-        } catch (_) {}
+        } catch (e) {
+          debugPrint('[LocalLyrics] getEmbeddedLyrics failed: $e');
+        }
       }
     }
 
@@ -578,7 +595,6 @@ class LocalMusicService {
     final artist = (song.artist ?? '').trim();
     final album = (song.album ?? '').trim();
 
-    // 2. Ask Melodista backend server first if enabled
     if (AppSettings.localLyricsServerFallback) {
       try {
         final uri = Uri.parse('${Config.baseUrl}/lyrics/lookup').replace(
@@ -597,10 +613,11 @@ class LocalMusicService {
           final lrc = (data['lyrics'] as String?)?.trim();
           if (lrc != null && lrc.isNotEmpty) return lrc;
         }
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('[LocalLyrics] server lookup failed: $e');
+      }
     }
 
-    // 3. Fallback directly to LRCLIB if server unreachable
     try {
       final params = <String, String>{
         'track_name': cleanTitle,
@@ -622,7 +639,9 @@ class LocalMusicService {
           if (plain != null && plain.isNotEmpty) return plain;
         }
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[LocalLyrics] LRCLIB fallback failed: $e');
+    }
     return null;
   }
 }

@@ -677,7 +677,9 @@ class _HomeTabState extends State<_HomeTab> {
         });
         return;
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[Home] failed to load playlists: $e');
+    }
     if (mounted) setState(() => _loadingPlaylists = false);
   }
 
@@ -700,7 +702,9 @@ class _HomeTabState extends State<_HomeTab> {
         });
         return;
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[Home] failed to load top songs: $e');
+    }
     if (mounted) setState(() => _loadingTopSongs = false);
   }
 
@@ -1010,10 +1014,7 @@ class _HomeTabState extends State<_HomeTab> {
   }
 }
 
-/// Explore & Search page:
-/// - Never pops up keyboard automatically
-/// - Features Format filter pills (ALL / FLAC / WAV / MP3), Featured Albums carousel,
-///   and fast 120fps paginated results using cached CoverArt thumbnails.
+/// Explore and search page with format filters and featured albums.
 class SearchPage extends StatefulWidget {
   final VoidCallback? onOpenLocal;
   const SearchPage({super.key, this.onOpenLocal});
@@ -1053,7 +1054,9 @@ class _SearchPageState extends State<SearchPage> {
           _featuredAlbums = data.map((e) => AlbumInfo.fromJson(e)).toList();
         });
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[Search] failed to load albums: $e');
+    }
   }
 
   Future<void> _fetchSongs(String query, String format) async {

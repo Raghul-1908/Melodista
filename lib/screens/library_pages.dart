@@ -68,7 +68,9 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
         });
         return;
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[Library] failed to load albums: $e');
+    }
     if (mounted) setState(() => _loadingAlbums = false);
   }
 
@@ -83,7 +85,9 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
         });
         return;
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[Library] failed to load artists: $e');
+    }
     if (mounted) setState(() => _loadingArtists = false);
   }
 
@@ -104,7 +108,9 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
         });
         return;
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[Library] failed to load playlists: $e');
+    }
     if (mounted) setState(() => _loadingPlaylists = false);
   }
 
@@ -970,7 +976,9 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
         });
         return;
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[Library] failed to load album songs: $e');
+    }
     if (mounted) setState(() => _loading = false);
   }
 
@@ -1138,7 +1146,9 @@ class _ArtistDetailPageState extends State<ArtistDetailPage> {
         });
         return;
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[Library] failed to load artist songs: $e');
+    }
     if (mounted) setState(() => _loading = false);
   }
 

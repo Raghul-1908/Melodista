@@ -172,7 +172,9 @@ class AppSettings {
         await _channel.invokeMethod('setKeepScreenOn', {
           'enabled': keepScreenOn,
         });
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('[Settings] failed to apply window flags: $e');
+      }
     }
     revision.value++;
   }
@@ -189,11 +191,15 @@ class AppSettings {
     if (key == 's_120hz' && Platform.isAndroid) {
       try {
         await _channel.invokeMethod('setHighRefreshRate', {'enabled': value});
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('[Settings] setHighRefreshRate failed: $e');
+      }
     } else if (key == 's_keep_screen_on' && Platform.isAndroid) {
       try {
         await _channel.invokeMethod('setKeepScreenOn', {'enabled': value});
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('[Settings] setKeepScreenOn failed: $e');
+      }
     }
   }
 
@@ -344,7 +350,9 @@ class AppSettings {
       try {
         await _channel.invokeMethod('setHighRefreshRate', {'enabled': true});
         await _channel.invokeMethod('setKeepScreenOn', {'enabled': false});
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('[Settings] failed to reset window flags: $e');
+      }
     }
     revision.value++;
   }

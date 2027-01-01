@@ -240,7 +240,9 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
           )!;
         });
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[Player] failed to extract ambient color: $e');
+    }
   }
 
   String _decodePlayId(String sid) {
@@ -409,7 +411,9 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
           try {
             final decoded = base64Decode(data['picture'] as String);
             if (decoded.isNotEmpty) _picture = decoded;
-          } catch (_) {}
+          } catch (e) {
+            debugPrint('[Player] failed to decode cover image: $e');
+          }
         }
         _artist = updatedSong.artist ?? _artist;
         _album = updatedSong.album ?? _album;

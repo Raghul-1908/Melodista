@@ -74,13 +74,7 @@ class AudioOutputInfo {
       );
 }
 
-/// Lean, punchy Amplifier DSP controller:
-/// - Standard vs Exclusive (direct/bit-perfect bypass)
-/// - 10-Band ISO Graphic EQ + presets
-/// - Unified Preamp / Gain Boost (-6..+15 dB)
-/// - Hardware Bass Boost (0..100%)
-/// - Stereo Widener / Virtualizer (0..100%)
-/// - Room Reverb
+/// Amplifier DSP controller for Android audio effects and bit-perfect mode.
 class DspService {
   static const _channel = MethodChannel('melodia/dsp');
 
@@ -260,7 +254,9 @@ class DspService {
         if (raw != null) {
           outputInfo.value = AudioOutputInfo.fromMap(raw);
         }
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('[DSP] setBitPerfect failed: $e');
+      }
     }
     await _syncAllNativeEffects();
     return outputInfo.value;
@@ -275,7 +271,9 @@ class DspService {
       if (raw != null) {
         outputInfo.value = AudioOutputInfo.fromMap(raw);
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[DSP] refreshOutputInfo failed: $e');
+    }
     return outputInfo.value;
   }
 
@@ -303,7 +301,9 @@ class DspService {
         'sessionId': _sessionId,
         'preset': reverbPreset.value,
       });
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[DSP] failed to sync native effects: $e');
+    }
   }
 
   Future<void> _syncDynamics() async {
@@ -340,7 +340,9 @@ class DspService {
           target.clamp(params.minDecibels, params.maxDecibels).toDouble(),
         );
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[DSP] failed to apply hardware EQ: $e');
+    }
   }
 
   double _interpolateGain(double hz, List<double> gains, List<double> freqs) {
