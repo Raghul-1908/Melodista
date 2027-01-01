@@ -1,9 +1,6 @@
 fastapi
-google-api-core
-google-genai
 mutagen
 Pillow
 python-dotenv
-reportlab
 requests
 uvicorn
