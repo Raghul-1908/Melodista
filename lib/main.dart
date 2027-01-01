@@ -20,11 +20,17 @@ import 'widgets/song_tile.dart';
 Route<T> _fadeSlideRoute<T>(Widget page) {
   return PageRouteBuilder<T>(
     pageBuilder: (context, animation, secondaryAnimation) => page,
-    transitionDuration: const Duration(milliseconds: 280),
+    transitionDuration: const Duration(milliseconds: 380),
+    reverseTransitionDuration: const Duration(milliseconds: 300),
     transitionsBuilder: (context, animation, secondaryAnimation, child) {
-      final fade = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+      if (MediaQuery.disableAnimationsOf(context)) return child;
+      final fade = CurvedAnimation(
+        parent: animation,
+        curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+        reverseCurve: Curves.easeInOutCubic,
+      );
       final slide = Tween<Offset>(
-        begin: const Offset(0, 0.04),
+        begin: const Offset(0, 0.045),
         end: Offset.zero,
       ).animate(fade);
       return FadeTransition(
@@ -66,6 +72,7 @@ Future<void> main() async {
       androidNotificationChannelName: 'Melodista Playback',
       androidNotificationOngoing: false,
       androidStopForegroundOnPause: true,
+      androidResumeOnClick: false,
     ),
   );
 
@@ -751,6 +758,8 @@ class _HomeTabState extends State<_HomeTab> {
                       Expanded(
                         child: Text(
                           "Hey, $firstName",
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 26,
@@ -1297,7 +1306,7 @@ class _SearchPageState extends State<SearchPage> {
                                     ),
                                   ),
                                   Text(
-                                    '${a.songCount} tracks',
+                                    '${a.songCount} ${a.songCount == 1 ? 'track' : 'tracks'}',
                                     style: const TextStyle(
                                       color: Colors.white38,
                                       fontSize: 11,

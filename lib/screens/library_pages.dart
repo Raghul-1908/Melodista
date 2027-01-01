@@ -499,7 +499,7 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '$fmt • $artist • ${tracks.length} tracks',
+                          '$fmt • $artist • ${tracks.length} ${tracks.length == 1 ? 'track' : 'tracks'}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
@@ -574,7 +574,7 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
               ),
             ),
             subtitle: Text(
-              '$albumCount albums • ${tracks.length} tracks',
+              '$albumCount ${albumCount == 1 ? 'album' : 'albums'} • ${tracks.length} ${tracks.length == 1 ? 'track' : 'tracks'}',
               style: const TextStyle(color: Colors.white54, fontSize: 12),
             ),
             trailing:
@@ -584,7 +584,8 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
               MaterialPageRoute<void>(
                 builder: (_) => LocalAlbumDetailPage(
                   albumName: name,
-                  artistName: '$albumCount local albums',
+                  artistName:
+                      '$albumCount local ${albumCount == 1 ? 'album' : 'albums'}',
                   tracks: tracks,
                 ),
               ),
@@ -637,7 +638,7 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
               ),
             ),
             subtitle: Text(
-              '${tracks.length} tracks • ${LocalMusicService.normalizedFormat(tracks.first)}',
+              '${tracks.length} ${tracks.length == 1 ? 'track' : 'tracks'} • ${LocalMusicService.normalizedFormat(tracks.first)}',
               style: const TextStyle(color: Colors.white54, fontSize: 12),
             ),
             trailing:
@@ -752,7 +753,7 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
                           [
                             if (album.format != null) album.format!,
                             if (album.year != null) album.year!,
-                            '${album.songCount} tracks',
+                            '${album.songCount} ${album.songCount == 1 ? 'track' : 'tracks'}',
                           ].join(' • '),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -820,7 +821,7 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
               ),
             ),
             subtitle: Text(
-              '${artist.albumCount} albums • ${artist.songCount} songs',
+              '${artist.albumCount} ${artist.albumCount == 1 ? 'album' : 'albums'} • ${artist.songCount} ${artist.songCount == 1 ? 'song' : 'songs'}',
               style: const TextStyle(color: Colors.white54, fontSize: 12),
             ),
             trailing:
@@ -1047,7 +1048,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                               if (widget.album.format != null)
                                 widget.album.format!,
                               if (widget.album.year != null) widget.album.year!,
-                              '${_songs.length} tracks',
+                              '${_songs.length} ${_songs.length == 1 ? 'track' : 'tracks'}',
                             ].join(' • '),
                             style: const TextStyle(
                               color: Colors.white38,
@@ -1257,7 +1258,7 @@ class LocalAlbumDetailPage extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '$fmt • ${tracks.length} local tracks',
+                      '$fmt • ${tracks.length} local ${tracks.length == 1 ? 'track' : 'tracks'}',
                       style: const TextStyle(
                         color: Colors.white38,
                         fontSize: 12,

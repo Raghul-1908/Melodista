@@ -41,11 +41,13 @@ class _MiniPlayerState extends State<MiniPlayer> {
       onTap: _openPlayer,
       onHorizontalDragStart: (_) => _dragDx = 0,
       onHorizontalDragUpdate: (d) => _dragDx += d.delta.dx,
+      onHorizontalDragCancel: () => _dragDx = 0,
       onHorizontalDragEnd: (d) {
         final v = d.primaryVelocity ?? 0;
         if (_dragDx.abs() > 56 && v.abs() > 350) {
           v < 0 ? audio.skipToNext() : audio.skipToPrevious();
         }
+        _dragDx = 0;
       },
       child: ColoredBox(
         color: Colors.black,
@@ -138,31 +140,21 @@ class _MiniPlayerState extends State<MiniPlayer> {
                               state?.processingState ==
                                   ProcessingState.buffering;
                           if (buffering) {
-                            return const Padding(
-                              padding: EdgeInsets.all(12),
-                              child: SizedBox.square(
-                                dimension: 22,
-                                child: CircularProgressIndicator(
-                                  color: Colors.white,
-                                  strokeWidth: 2,
+                            return const SizedBox.square(
+                              dimension: 48,
+                              child: Center(
+                                child: SizedBox.square(
+                                  dimension: 22,
+                                  child: CircularProgressIndicator(
+                                    color: Colors.white,
+                                    strokeWidth: 2,
+                                  ),
                                 ),
                               ),
                             );
                           }
-                          return IconButton(
-                            icon: AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 180),
-                              transitionBuilder: (child, anim) =>
-                                  ScaleTransition(scale: anim, child: child),
-                              child: Icon(
-                                playing
-                                    ? Icons.pause_rounded
-                                    : Icons.play_arrow_rounded,
-                                key: ValueKey<bool>(playing),
-                                color: Colors.white,
-                                size: 28,
-                              ),
-                            ),
+                          return _MiniPlayPauseMorph(
+                            playing: playing,
                             onPressed: () =>
                                 playing ? audio.pause() : audio.play(),
                           );
@@ -201,6 +193,61 @@ class _MiniPlayerState extends State<MiniPlayer> {
         ),
         ),
       ),
+    );
+  }
+}
+
+class _MiniPlayPauseMorph extends StatefulWidget {
+  const _MiniPlayPauseMorph({
+    required this.playing,
+    required this.onPressed,
+  });
+
+  final bool playing;
+  final VoidCallback onPressed;
+
+  @override
+  State<_MiniPlayPauseMorph> createState() => _MiniPlayPauseMorphState();
+}
+
+class _MiniPlayPauseMorphState extends State<_MiniPlayPauseMorph>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 280),
+    value: widget.playing ? 1.0 : 0.0,
+  );
+
+  @override
+  void didUpdateWidget(covariant _MiniPlayPauseMorph oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.playing != widget.playing) {
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _ctrl.value = widget.playing ? 1.0 : 0.0;
+      } else if (widget.playing) {
+        _ctrl.forward();
+      } else {
+        _ctrl.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      icon: AnimatedIcon(
+        icon: AnimatedIcons.play_pause,
+        progress: _ctrl,
+        color: Colors.white,
+        size: 27,
+      ),
+      onPressed: widget.onPressed,
     );
   }
 }

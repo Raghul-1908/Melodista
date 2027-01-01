@@ -142,7 +142,7 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
                           style: const TextStyle(color: Colors.white),
                         ),
                         subtitle: Text(
-                          '$count tracks',
+                          '$count ${count == 1 ? 'track' : 'tracks'}',
                           style: const TextStyle(
                             color: Colors.white54,
                             fontSize: 12,
@@ -314,59 +314,45 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
           ),
           const SizedBox(height: 12),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.fromLTRB(16, 0, 4, 0),
             child: Row(
               children: [
-                for (final (idx, label) in [
-                  (0, 'On Device'),
-                  (1, 'Downloads'),
-                  (2, 'Folders'),
-                ])
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      label: Text(label),
-                      selected: _subTab == idx,
-                      selectedColor: Colors.white,
-                      backgroundColor: const Color(0xFF101014),
-                      labelStyle: TextStyle(
-                        color: _subTab == idx ? Colors.black : Colors.white70,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 12.5,
-                      ),
-                      side: BorderSide(
-                        color: Colors.white.withValues(alpha: 0.08),
-                      ),
-                      onSelected: (_) => setState(() => _subTab = idx),
-                    ),
-                  ),
-                const Spacer(),
-                ValueListenableBuilder<Set<String>>(
-                  valueListenable: LocalMusicService.selectedFolders,
-                  builder: (_, sel, _) => sel.isEmpty
-                      ? const SizedBox.shrink()
-                      : GestureDetector(
-                          onTap: _openFolderPicker,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.10),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              '${sel.length} folders',
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 11,
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
+                    child: Row(
+                      children: [
+                        for (final (idx, label) in [
+                          (0, 'On Device'),
+                          (1, 'Downloads'),
+                          (2, 'Folders'),
+                        ])
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ChoiceChip(
+                              label: Text(label),
+                              selected: _subTab == idx,
+                              selectedColor: Colors.white,
+                              backgroundColor: const Color(0xFF101014),
+                              labelStyle: TextStyle(
+                                color: _subTab == idx
+                                    ? Colors.black
+                                    : Colors.white70,
                                 fontWeight: FontWeight.w600,
+                                fontSize: 12.5,
                               ),
+                              side: BorderSide(
+                                color: Colors.white.withValues(alpha: 0.08),
+                              ),
+                              onSelected: (_) => setState(() => _subTab = idx),
                             ),
                           ),
-                        ),
+                      ],
+                    ),
+                  ),
                 ),
+                const SizedBox(width: 4),
                 ValueListenableBuilder<List<Song>>(
                   valueListenable: LocalMusicService.deviceSongs,
                   builder: (_, _, _) => ValueListenableBuilder<List<Song>>(
@@ -404,7 +390,7 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
             valueListenable: LocalMusicService.deviceSongs,
             builder: (_, _, _) => ValueListenableBuilder<Set<String>>(
               valueListenable: LocalMusicService.selectedFolders,
-              builder: (_, _, _) => ValueListenableBuilder<List<Song>>(
+              builder: (_, sel, _) => ValueListenableBuilder<List<Song>>(
                 valueListenable: LocalMusicService.downloadedSongs,
                 builder: (_, dl, _) => ValueListenableBuilder<String>(
                   valueListenable: LocalMusicService.selectedFormat,
@@ -413,46 +399,101 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
                         ? dl
                         : LocalMusicService.folderFilteredDeviceSongs;
                     final formats = LocalMusicService.availableFormatsFor(pool);
-                    if (formats.length <= 1) return const SizedBox.shrink();
+                    final showFolderBadge = _subTab != 1 && sel.isNotEmpty;
+                    if (formats.length <= 1 && !showFolderBadge) {
+                      return const SizedBox.shrink();
+                    }
                     return SizedBox(
                       height: 36,
-                      child: ListView(
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Row(
                         children: [
-                          for (final fmt in formats)
-                            (() {
-                              final count = fmt == 'ALL'
-                                  ? pool.length
-                                  : pool
-                                      .where((s) => LocalMusicService.matchesFormat(s, fmt))
-                                      .length;
-                              final selected = activeFmt == fmt;
-                              return Padding(
-                                padding: const EdgeInsets.only(right: 8),
-                                child: ChoiceChip(
-                                  label: Text('$fmt ($count)'),
-                                  selected: selected,
-                                  selectedColor: Colors.amberAccent,
-                                  backgroundColor: const Color(0xFF0E0E13),
-                                  labelStyle: TextStyle(
-                                    color: selected
-                                        ? Colors.black
-                                        : Colors.white70,
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 11.5,
-                                  ),
-                                  side: BorderSide(
-                                    color: selected
-                                        ? Colors.amberAccent
-                                        : Colors.white.withValues(alpha: 0.08),
-                                  ),
-                                  onSelected: (_) {
-                                    LocalMusicService.setSelectedFormat(fmt);
-                                  },
+                          if (formats.length > 1)
+                            Expanded(
+                              child: ListView(
+                                scrollDirection: Axis.horizontal,
+                                physics: const BouncingScrollPhysics(),
+                                padding: EdgeInsets.only(
+                                  left: 16,
+                                  right: showFolderBadge ? 8 : 16,
                                 ),
-                              );
-                            })(),
+                                children: [
+                                  for (final fmt in formats)
+                                    (() {
+                                      final count = fmt == 'ALL'
+                                          ? pool.length
+                                          : pool
+                                              .where((s) => LocalMusicService.matchesFormat(s, fmt))
+                                              .length;
+                                      final selected = activeFmt == fmt;
+                                      return Padding(
+                                        padding: const EdgeInsets.only(right: 8),
+                                        child: ChoiceChip(
+                                          label: Text('$fmt ($count)'),
+                                          selected: selected,
+                                          selectedColor: Colors.amberAccent,
+                                          backgroundColor: const Color(0xFF0E0E13),
+                                          labelStyle: TextStyle(
+                                            color: selected
+                                                ? Colors.black
+                                                : Colors.white70,
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 11.5,
+                                          ),
+                                          side: BorderSide(
+                                            color: selected
+                                                ? Colors.amberAccent
+                                                : Colors.white.withValues(alpha: 0.08),
+                                          ),
+                                          onSelected: (_) {
+                                            LocalMusicService.setSelectedFormat(fmt);
+                                          },
+                                        ),
+                                      );
+                                    })(),
+                                ],
+                              ),
+                            )
+                          else
+                            const Spacer(),
+                          if (showFolderBadge)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 16),
+                              child: GestureDetector(
+                                onTap: _openFolderPicker,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 9,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.09),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: Colors.white.withValues(alpha: 0.12),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.folder_outlined,
+                                        size: 13,
+                                        color: Colors.white70,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        '${sel.length} ${sel.length == 1 ? 'folder' : 'folders'}',
+                                        style: const TextStyle(
+                                          color: Colors.white70,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
                         ],
                       ),
                     );
@@ -730,7 +771,7 @@ class _LocalMusicPageState extends State<LocalMusicPage> {
                     ),
                   ),
                   subtitle: Text(
-                    '${tracks.length} tracks',
+                    '${tracks.length} ${tracks.length == 1 ? 'track' : 'tracks'}',
                     style: const TextStyle(color: Colors.white54, fontSize: 12),
                   ),
                   trailing: const Icon(
