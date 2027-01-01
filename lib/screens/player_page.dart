@@ -5,6 +5,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
+import 'package:just_audio/just_audio.dart' show PlayerState;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../api.dart';
 import '../equalizer_sheet.dart';
@@ -43,11 +44,11 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
   late final _drag = AnimationController.unbounded(vsync: this);
   late final _artSnapCtrl = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 280),
+    duration: const Duration(milliseconds: 420),
   );
   late final _heartBurstCtrl = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 680),
+    duration: const Duration(milliseconds: 760),
   );
   bool _heartBurstActive = false;
 
@@ -61,14 +62,18 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
   double _artDragStart = 0;
   bool _artFromEdge = false;
   double _artSwipeUpDy = 0;
+  Timer? _artResetTimer;
 
   bool _seekForward = true;
   bool _seekIndicatorVisible = false;
+  int _seekCumulativeSec = 0;
+  int _seekPulseKey = 0;
   Timer? _seekHideTimer;
 
   late String _sid = widget.sid;
   late String _currentName = widget.name;
   late Uint8List? _picture = widget.pictureBytes;
+  Song? _metaSong;
   String? _artist;
   String? _album;
   String? _quality;
@@ -88,7 +93,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
       if (mounted) {
         setState(() {
           _artDragDx = _artDragStart *
-              (1 - Curves.easeOutCubic.transform(_artSnapCtrl.value));
+              (1 - const Cubic(0.22, 1.0, 0.36, 1.0).transform(_artSnapCtrl.value));
         });
       }
     });
@@ -120,7 +125,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
               LocalMusicService.getCachedArt(seedSong.localUri!);
     }
 
-    // Start playback and metadata after the first frame paints so the route animation stays smooth.
+    // Start audio right away, but defer heavy palette/art/lyrics I/O until the route slide finishes.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(
@@ -129,8 +134,23 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
           queue.isEmpty ? 0 : widget.queueIndex,
         ),
       );
-      _tint();
-      _loadMetadata(seedSong);
+      final routeAnim = ModalRoute.of(context)?.animation;
+      if (routeAnim == null || routeAnim.isCompleted) {
+        _tint();
+        _loadMetadata(seedSong);
+      } else {
+        void onStatus(AnimationStatus status) {
+          if (status == AnimationStatus.completed ||
+              status == AnimationStatus.dismissed) {
+            routeAnim.removeStatusListener(onStatus);
+            if (mounted && status == AnimationStatus.completed) {
+              _tint();
+              _loadMetadata(seedSong);
+            }
+          }
+        }
+        routeAnim.addStatusListener(onStatus);
+      }
     });
   }
 
@@ -147,9 +167,12 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
 
   void _show(Song? song) {
     if (song == null || !mounted) return;
+    _artResetTimer?.cancel();
+    _artSnapCtrl.stop();
     final isNewSong = song.sid != _sid;
     setState(() {
       _artDragDx = 0;
+      _artFromEdge = false;
       _sid = song.sid;
       _currentName = song.name;
       _artist = song.artist;
@@ -164,6 +187,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
         _picture = null;
       }
       _isLocal = song.isLocal;
+      _metaSong = song;
       _quality = _buildSpecLabel(song);
       _plain = null;
       _lines = [];
@@ -297,6 +321,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
       final enriched = await LocalMusicService.loadTechInfo(song);
       if (!mounted || sid != _sid) return;
       setState(() {
+        _metaSong = enriched;
         _quality = _buildSpecLabel(enriched);
         _loadingLyrics = true;
       });
@@ -391,6 +416,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
             debugPrint('[Player] failed to decode cover image: $e');
           }
         }
+        _metaSong = updatedSong;
         _artist = updatedSong.artist ?? _artist;
         _album = updatedSong.album ?? _album;
         final spec = updatedSong.techSpecLabel;
@@ -498,6 +524,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     audio.current.removeListener(_onSong);
     audio.error.removeListener(_onError);
     _seekHideTimer?.cancel();
+    _artResetTimer?.cancel();
     _drag.dispose();
     _artSnapCtrl.dispose();
     _heartBurstCtrl.dispose();
@@ -520,13 +547,25 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
   }
 
   void _triggerDoubleTapSeek(bool forward) {
-    _seekForward = forward;
     final step = AppSettings.doubleTapSeekSec;
+    if (_seekIndicatorVisible && _seekForward == forward) {
+      _seekCumulativeSec += step;
+    } else {
+      _seekCumulativeSec = step;
+    }
+    _seekForward = forward;
+    _seekPulseKey++;
+    HapticFeedback.lightImpact();
     _seekBy(forward ? step : -step);
     _seekHideTimer?.cancel();
     setState(() => _seekIndicatorVisible = true);
-    _seekHideTimer = Timer(const Duration(milliseconds: 620), () {
-      if (mounted) setState(() => _seekIndicatorVisible = false);
+    _seekHideTimer = Timer(const Duration(milliseconds: 780), () {
+      if (mounted) {
+        setState(() {
+          _seekIndicatorVisible = false;
+          _seekCumulativeSec = 0;
+        });
+      }
     });
   }
 
@@ -567,7 +606,18 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     );
   }
 
+  void _snapArtBack() {
+    if (!mounted) return;
+    if (_artDragDx.abs() < 0.5) {
+      if (_artDragDx != 0) setState(() => _artDragDx = 0);
+      return;
+    }
+    _artDragStart = _artDragDx;
+    _artSnapCtrl.forward(from: 0);
+  }
+
   void _onArtDragStart(DragStartDetails d, double screenW) {
+    _artResetTimer?.cancel();
     _artSnapCtrl.stop();
     _artFromEdge =
         d.globalPosition.dx < 24 || d.globalPosition.dx > screenW - 24;
@@ -579,21 +629,36 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     setState(() => _artDragDx += d.delta.dx);
   }
 
+  void _onArtDragCancel() {
+    _artFromEdge = false;
+    _snapArtBack();
+  }
+
   void _onArtDragEnd(DragEndDetails d, double width) {
-    if (_artFromEdge) return;
+    if (_artFromEdge) {
+      _artFromEdge = false;
+      _snapArtBack();
+      return;
+    }
     final v = d.primaryVelocity ?? 0;
     final threshold = width * AppSettings.swipeThresholdFraction;
     final committed = _artDragDx.abs() >= threshold ||
         (v.abs() >= 520 && _artDragDx.abs() > 24);
     if (committed) {
+      HapticFeedback.lightImpact();
+      final draggedSid = _sid;
       if (_artDragDx < 0 || v < -520) {
         audio.skipToNext();
       } else {
         audio.skipToPrevious();
       }
+      // Guarantee art snaps back if queue has 1 track, repeat-one, or slow load.
+      _artResetTimer?.cancel();
+      _artResetTimer = Timer(const Duration(milliseconds: 220), () {
+        if (mounted && _sid == draggedSid) _snapArtBack();
+      });
     } else {
-      _artDragStart = _artDragDx;
-      _artSnapCtrl.forward(from: 0);
+      _snapArtBack();
     }
   }
 
@@ -609,17 +674,33 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     }
   }
 
+  void _onArtVerticalDragCancel() {
+    _artSwipeUpDy = 0;
+    _canDragMinimize = false;
+    if (_drag.value > 0) {
+      _drag.animateWith(
+        SpringSimulation(
+          const SpringDescription(mass: 1, stiffness: 320, damping: 32),
+          _drag.value,
+          0,
+          0,
+        ),
+      );
+    }
+  }
+
   void _onArtVerticalDragEnd(DragEndDetails d) {
     final v = d.primaryVelocity ?? 0;
     if (AppSettings.swipeUpLyrics && (_artSwipeUpDy < -44 || v < -340)) {
       _drag.value = 0;
+      HapticFeedback.lightImpact();
       setState(() => _showLyrics = true);
     } else if (_drag.value > 96 || (_drag.value > 20 && v > 480)) {
       Navigator.pop(context);
     } else if (_drag.value > 0) {
       _drag.animateWith(
         SpringSimulation(
-          const SpringDescription(mass: 1, stiffness: 420, damping: 34),
+          const SpringDescription(mass: 1, stiffness: 320, damping: 32),
           _drag.value,
           0,
           v,
@@ -627,19 +708,28 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
       );
     }
     _artSwipeUpDy = 0;
+    _canDragMinimize = false;
   }
 
   Widget _buildPlayerBody(BoxConstraints box, bool isLandscape) {
     final playId = _decodePlayId(_sid);
-    final albumLabel = _album ?? (_isLocal ? 'ON DEVICE' : 'MELODISTA');
+    final rawAlbum = (_album ?? '').trim();
+    final lowerAlbum = rawAlbum.toLowerCase();
+    final albumLabel = (rawAlbum.isNotEmpty &&
+            lowerAlbum != _currentName.trim().toLowerCase() &&
+            lowerAlbum != (_artist ?? '').trim().toLowerCase())
+        ? rawAlbum
+        : null;
     final artImage = PlayerArtImage(
       sid: _sid,
       playId: playId,
       isLocal: _isLocal,
       pictureBytes: _picture,
+      fit: BoxFit.cover,
     );
     final header = PlayerTopHeader(
       albumLabel: albumLabel,
+      compact: isLandscape,
       onClose: () => Navigator.pop(context),
       onOpenQueue: _queue,
     );
@@ -655,64 +745,130 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     final waveformAndTransport = PlayerWaveformAndTransport(
       sid: _sid,
       onSeekBy: _seekBy,
+      compact: isLandscape,
     );
+    final activeSong = _metaSong?.sid == _sid
+        ? _metaSong
+        : (audio.current.value?.sid == _sid ? audio.current.value : null);
     final utilityDock = PlayerUtilityDock(
       quality: _quality,
+      song: activeSong,
+      compact: isLandscape,
       onOpenEqualizer: _equalizer,
       onOpenSleepTimer: _sleepTimer,
+      onTapAudioBadge: () => showAudioOutputDetailsSheet(
+        context: context,
+        song: activeSong,
+        qualityFallback: _quality,
+      ),
       onModeChanged: () {
         if (mounted) setState(() {});
       },
     );
     final screenW = MediaQuery.sizeOf(context).width;
+    final topPad = MediaQuery.paddingOf(context).top;
 
     if (isLandscape) {
-      final artSize = min(box.maxHeight - 64, box.maxWidth * 0.42);
-      return Column(
+      final safePad = MediaQuery.paddingOf(context);
+      final safeH = box.maxHeight - safePad.vertical;
+      final safeW = box.maxWidth - safePad.horizontal;
+      final artSize = max(120.0, min(safeH - 64, safeW * 0.41));
+      return Stack(
+        fit: StackFit.expand,
         children: [
-          header,
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: artSize,
-                    height: artSize,
-                    child: PlayerArtworkCard(
-                      cardWidth: artSize,
-                      sid: _sid,
-                      artDragDx: _artDragDx,
-                      swipeToSkip: AppSettings.swipeToSkip,
-                      seekIndicatorVisible: _seekIndicatorVisible,
-                      seekForward: _seekForward,
-                      doubleTapSeekSec: AppSettings.doubleTapSeekSec,
-                      artImage: artImage,
-                      onDoubleTapDown: (d) =>
-                          _seekForward = d.localPosition.dx > artSize / 2,
-                      onDoubleTap: () => _triggerDoubleTapSeek(_seekForward),
-                      onHorizontalDragStart: (d) => _onArtDragStart(d, screenW),
-                      onHorizontalDragUpdate: _onArtDragUpdate,
-                      onHorizontalDragEnd: (d) => _onArtDragEnd(d, artSize),
-                      onVerticalDragStart: _onArtVerticalDragStart,
-                      onVerticalDragUpdate: _onArtVerticalDragUpdate,
-                      onVerticalDragEnd: _onArtVerticalDragEnd,
-                      onOpenLyrics: () => setState(() => _showLyrics = true),
-                    ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: topPad + 76,
+            child: const IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: [0.0, 0.52, 1.0],
+                    colors: [
+                      Color(0xA6000000),
+                      Color(0x3D000000),
+                      Colors.transparent,
+                    ],
                   ),
-                  const SizedBox(width: 24),
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                ),
+              ),
+            ),
+          ),
+          SafeArea(
+            child: Column(
+              children: [
+                header,
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 2, 18, 10),
+                    child: Row(
                       children: [
-                        titleAndActions,
-                        waveformAndTransport,
-                        utilityDock,
+                        SizedBox(
+                          width: artSize,
+                          height: artSize,
+                          child: StreamBuilder<PlayerState>(
+                            stream: audio.playerStateStream,
+                            builder: (_, ps) => PlayerArtworkCard(
+                              cardWidth: artSize,
+                              sid: _sid,
+                              artDragDx: _artDragDx,
+                              swipeToSkip: AppSettings.swipeToSkip,
+                              isPlaying: ps.data?.playing ?? audio.playing,
+                              seekIndicatorVisible: _seekIndicatorVisible,
+                              seekForward: _seekForward,
+                              doubleTapSeekSec: _seekCumulativeSec > 0
+                                  ? _seekCumulativeSec
+                                  : AppSettings.doubleTapSeekSec,
+                              seekPulseKey: _seekPulseKey,
+                              artImage: artImage,
+                              onDoubleTapDown: (d) => _seekForward =
+                                  d.localPosition.dx > artSize / 2,
+                              onDoubleTap: () =>
+                                  _triggerDoubleTapSeek(_seekForward),
+                              onHorizontalDragStart: (d) =>
+                                  _onArtDragStart(d, screenW),
+                              onHorizontalDragUpdate: _onArtDragUpdate,
+                              onHorizontalDragEnd: (d) =>
+                                  _onArtDragEnd(d, artSize),
+                              onHorizontalDragCancel: _onArtDragCancel,
+                              onVerticalDragStart: _onArtVerticalDragStart,
+                              onVerticalDragUpdate: _onArtVerticalDragUpdate,
+                              onVerticalDragEnd: _onArtVerticalDragEnd,
+                              onVerticalDragCancel: _onArtVerticalDragCancel,
+                              onOpenLyrics: () =>
+                                  setState(() => _showLyrics = true),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 24),
+                        Expanded(
+                          child: LayoutBuilder(
+                            builder: (_, rightBox) {
+                              final col = Column(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  titleAndActions,
+                                  waveformAndTransport,
+                                  utilityDock,
+                                ],
+                              );
+                              if (rightBox.maxHeight < 252) {
+                                return SingleChildScrollView(child: col);
+                              }
+                              return col;
+                            },
+                          ),
+                        ),
                       ],
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ],
@@ -728,27 +884,58 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
           left: 0,
           right: 0,
           height: waterfallH,
-          child: PlayerWaterfallArtwork(
-            width: box.maxWidth,
-            height: waterfallH,
-            artDragDx: _artDragDx,
-            swipeToSkip: AppSettings.swipeToSkip,
-            artImage: artImage,
-            onDoubleTapDown: (d) =>
-                _seekForward = d.localPosition.dx > box.maxWidth / 2,
-            onDoubleTap: () => _triggerDoubleTapSeek(_seekForward),
-            onHorizontalDragStart: (d) => _onArtDragStart(d, screenW),
-            onHorizontalDragUpdate: _onArtDragUpdate,
-            onHorizontalDragEnd: (d) => _onArtDragEnd(d, box.maxWidth),
-            onVerticalDragStart: _onArtVerticalDragStart,
-            onVerticalDragUpdate: _onArtVerticalDragUpdate,
-            onVerticalDragEnd: _onArtVerticalDragEnd,
+          child: StreamBuilder<PlayerState>(
+            stream: audio.playerStateStream,
+            builder: (_, ps) => PlayerWaterfallArtwork(
+              width: box.maxWidth,
+              height: waterfallH,
+              artDragDx: _artDragDx,
+              swipeToSkip: AppSettings.swipeToSkip,
+              isPlaying: ps.data?.playing ?? audio.playing,
+              artImage: artImage,
+              onDoubleTapDown: (d) =>
+                  _seekForward = d.localPosition.dx > box.maxWidth / 2,
+              onDoubleTap: () => _triggerDoubleTapSeek(_seekForward),
+              onHorizontalDragStart: (d) => _onArtDragStart(d, screenW),
+              onHorizontalDragUpdate: _onArtDragUpdate,
+              onHorizontalDragEnd: (d) => _onArtDragEnd(d, box.maxWidth),
+              onHorizontalDragCancel: _onArtDragCancel,
+              onVerticalDragStart: _onArtVerticalDragStart,
+              onVerticalDragUpdate: _onArtVerticalDragUpdate,
+              onVerticalDragEnd: _onArtVerticalDragEnd,
+              onVerticalDragCancel: _onArtVerticalDragCancel,
+            ),
+          ),
+        ),
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          height: topPad + 76,
+          child: const IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: [0.0, 0.52, 1.0],
+                  colors: [
+                    Color(0xA6000000),
+                    Color(0x3D000000),
+                    Colors.transparent,
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
         PlayerSeekIndicator(
           visible: _seekIndicatorVisible,
           forward: _seekForward,
-          seconds: AppSettings.doubleTapSeekSec,
+          seconds: _seekCumulativeSec > 0
+              ? _seekCumulativeSec
+              : AppSettings.doubleTapSeekSec,
+          pulseKey: _seekPulseKey,
           verticalAlignment: -0.35,
           backgroundAlpha: 0.65,
         ),
@@ -766,7 +953,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
               ),
               const SizedBox(height: 10),
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 18),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: waveformAndTransport,
               ),
               const SizedBox(height: 12),
@@ -786,7 +973,9 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
     final isLandscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
 
-    return PopScope(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: PopScope(
       canPop: !_showLyrics,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && _showLyrics) {
@@ -805,10 +994,30 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                   _drag.value = max(0, _drag.value + d.delta.dy);
                 }
               },
+        onVerticalDragCancel: _showLyrics
+            ? null
+            : () {
+                _canDragMinimize = false;
+                if (_drag.value > 0) {
+                  _drag.animateWith(
+                    SpringSimulation(
+                      const SpringDescription(
+                        mass: 1,
+                        stiffness: 320,
+                        damping: 32,
+                      ),
+                      _drag.value,
+                      0,
+                      0,
+                    ),
+                  );
+                }
+              },
         onVerticalDragEnd: _showLyrics
             ? null
             : (d) {
                 if (!_canDragMinimize) return;
+                _canDragMinimize = false;
                 final velocity = d.primaryVelocity ?? 0;
                 if (_drag.value > 96 || (_drag.value > 20 && velocity > 480)) {
                   Navigator.pop(context);
@@ -817,8 +1026,8 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                     SpringSimulation(
                       const SpringDescription(
                         mass: 1,
-                        stiffness: 420,
-                        damping: 34,
+                        stiffness: 320,
+                        damping: 32,
                       ),
                       _drag.value,
                       0,
@@ -861,8 +1070,10 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                                 height: 180,
                                 child: ImageFiltered(
                                   imageFilter: ImageFilter.blur(
-                                    sigmaX: 12,
-                                    sigmaY: 12,
+                                    sigmaX: (AppSettings.playerBlurSigma * 0.45)
+                                        .clamp(4.0, 22.0),
+                                    sigmaY: (AppSettings.playerBlurSigma * 0.45)
+                                        .clamp(4.0, 22.0),
                                     tileMode: TileMode.mirror,
                                   ),
                                   child: (_picture != null && _picture!.isNotEmpty)
@@ -885,25 +1096,35 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                             ),
                           ),
                         ),
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            stops: const [0.0, 0.45, 0.85, 1.0],
-                            colors: [
-                              _ambient.withValues(alpha: 0.22),
-                              Color.lerp(_ambient, const Color(0xFF1A1A22), 0.45)!
-                                  .withValues(alpha: 0.38),
-                              Colors.black.withValues(alpha: 0.54),
-                              Colors.black.withValues(alpha: 0.72),
-                            ],
-                          ),
+                      TweenAnimationBuilder<Color?>(
+                        tween: ColorTween(end: _ambient),
+                        duration: Duration(
+                          milliseconds: MediaQuery.disableAnimationsOf(context) ? 0 : 700,
                         ),
+                        curve: Curves.easeInOutCubic,
+                        builder: (context, ambientColor, child) {
+                          final c = ambientColor ?? _ambient;
+                          return DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                stops: const [0.0, 0.45, 0.85, 1.0],
+                                colors: [
+                                  c.withValues(alpha: 0.22),
+                                  Color.lerp(c, const Color(0xFF1A1A22), 0.45)!
+                                      .withValues(alpha: 0.38),
+                                  Colors.black.withValues(alpha: 0.54),
+                                  Colors.black.withValues(alpha: 0.72),
+                                ],
+                              ),
+                            ),
+                            child: child,
+                          );
+                        },
                         child: LayoutBuilder(
-                          builder: (context, box) => isLandscape
-                              ? SafeArea(child: _buildPlayerBody(box, true))
-                              : _buildPlayerBody(box, false),
+                          builder: (context, box) =>
+                              _buildPlayerBody(box, isLandscape),
                         ),
                       ),
                     ],
@@ -941,47 +1162,48 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
                       },
                     ),
                   ),
+                // Pure GPU slide avoids full-screen FadeTransition saveLayer jank.
                 AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 360),
-                  switchInCurve: Curves.easeOutCubic,
-                  switchOutCurve: Curves.easeInCubic,
-                  transitionBuilder: (child, anim) => FadeTransition(
-                    opacity: anim,
-                    child: SlideTransition(
-                      position: Tween<Offset>(
-                        begin: const Offset(0, 0.10),
-                        end: Offset.zero,
-                      ).animate(anim),
-                      child: child,
-                    ),
+                  duration: const Duration(milliseconds: 440),
+                  switchInCurve: const Cubic(0.22, 1.0, 0.36, 1.0),
+                  switchOutCurve: Curves.easeInOutCubic,
+                  transitionBuilder: (child, anim) => SlideTransition(
+                    position: Tween<Offset>(
+                      begin: const Offset(0, 1.0),
+                      end: Offset.zero,
+                    ).animate(anim),
+                    child: RepaintBoundary(child: child),
                   ),
                   child: !_showLyrics
                       ? const SizedBox.shrink()
-                      : FullScreenLyricsView(
+                      : RepaintBoundary(
                           key: ValueKey('fs_lyrics_$_sid'),
-                          songTitle: _currentName,
-                          artistName: _artist ?? 'Unknown Artist',
-                          lines: _lines,
-                          wordTimestamps: _wordTimestamps,
-                          loading: _loadingLyrics,
-                          plainText: _plain,
-                          pictureBytes: _picture,
-                          fallbackCoverUrl: _isLocal
-                              ? null
-                              : '${Config.baseUrl}/cover/${_decodePlayId(_sid)}',
-                          onRefresh: audio.current.value == null
-                              ? null
-                              : () => _loadMetadata(
-                                    audio.current.value!,
-                                    refreshLyrics: true,
-                                  ),
-                          onClose: () => setState(() => _showLyrics = false),
+                          child: FullScreenLyricsView(
+                            songTitle: _currentName,
+                            artistName: _artist ?? 'Unknown Artist',
+                            lines: _lines,
+                            wordTimestamps: _wordTimestamps,
+                            loading: _loadingLyrics,
+                            plainText: _plain,
+                            pictureBytes: _picture,
+                            fallbackCoverUrl: _isLocal
+                                ? null
+                                : '${Config.baseUrl}/cover/${_decodePlayId(_sid)}',
+                            onRefresh: audio.current.value == null
+                                ? null
+                                : () => _loadMetadata(
+                                      audio.current.value!,
+                                      refreshLyrics: true,
+                                    ),
+                            onClose: () => setState(() => _showLyrics = false),
+                          ),
                         ),
                 ),
               ],
             ),
           ),
         ),
+      ),
       ),
     );
   }

@@ -1,6 +1,184 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../api.dart';
 import '../../main.dart';
+import '../../services/dsp_service.dart';
+
+void showAudioOutputDetailsSheet({
+  required BuildContext context,
+  required Song? song,
+  required String? qualityFallback,
+}) {
+  unawaited(audio.dsp.refreshOutputInfo());
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    barrierColor: Colors.black.withValues(alpha: 0.8),
+    builder: (sheetCtx) => ValueListenableBuilder<AudioOutputInfo?>(
+      valueListenable: audio.dsp.outputInfo,
+      builder: (_, info, _) {
+        final bpActive = info?.bitPerfectActive ?? AppSettings.bitPerfect;
+        final sr = song?.sampleRate ?? info?.activeSampleRate;
+        final srText = (sr != null && sr > 0)
+            ? '${(sr / 1000).toStringAsFixed(sr % 1000 == 0 ? 0 : 1)} kHz'
+            : 'Unknown';
+        final outSr = info?.activeSampleRate;
+        final outSrText = (outSr != null && outSr > 0)
+            ? '${(outSr / 1000).toStringAsFixed(outSr % 1000 == 0 ? 0 : 1)} kHz'
+            : srText;
+        final rows = <(String, String)>[
+          ('Output Device', info?.deviceName ?? 'System AudioTrack'),
+          ('Route', info?.deviceType ?? 'System Output'),
+          ('Driver Mode', bpActive ? 'Exclusive / Bit-Perfect' : 'Standard Mixing'),
+          ('Output Rate', '$outSrText · ${info?.activeBitDepth ?? '16-bit'}'),
+          if (info != null)
+            ('Mixer Status', info.mixerActive ? 'Direct Mixer Active' : info.bitPerfectReason),
+          if (info != null && info.btCodecLabel.isNotEmpty)
+            ('Bluetooth Codec', info.btCodecLabel),
+          if (info != null && info.usbDacConnected)
+            (
+              'USB DAC',
+              '${info.usbDacName} (${info.usbVid.toRadixString(16).padLeft(4, '0')}:${info.usbPid.toRadixString(16).padLeft(4, '0')})',
+            ),
+          (
+            'Source Format',
+            (song?.format ?? '').isNotEmpty
+                ? '${song!.format!.toUpperCase()}${song.bitsPerSample != null ? ' · ${song.bitsPerSample}-bit' : ''}'
+                : (qualityFallback ?? 'Unknown'),
+          ),
+          if (song?.bitrate != null && song!.bitrate! > 0)
+            ('Source Bitrate', '${song.bitrate} kbps'),
+          ('Source Rate', srText),
+        ];
+
+        return Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.85,
+          ),
+          decoration: const BoxDecoration(
+            color: Color(0xFF0A0A0D),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          ),
+          child: SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 42,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.white24,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.graphic_eq_rounded,
+                        color: Colors.white70,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 8),
+                      const Text(
+                        'Audio Output Details',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const Spacer(),
+                      if (bpActive)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.amber.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Text(
+                            'DIRECT',
+                            style: TextStyle(
+                              color: Colors.amberAccent,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.8,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.04),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.08),
+                      ),
+                    ),
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < rows.length; i++)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 11,
+                            ),
+                            decoration: i == rows.length - 1
+                                ? null
+                                : BoxDecoration(
+                                    border: Border(
+                                      bottom: BorderSide(
+                                        color: Colors.white.withValues(alpha: 0.06),
+                                      ),
+                                    ),
+                                  ),
+                            child: Row(
+                              children: [
+                                Text(
+                                  rows[i].$1,
+                                  style: const TextStyle(
+                                    color: Colors.white54,
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    rows[i].$2,
+                                    textAlign: TextAlign.right,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+  );
+}
 
 void showSleepTimerSheet(BuildContext context) {
   showModalBottomSheet<void>(

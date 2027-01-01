@@ -3,29 +3,23 @@ import 'package:flutter/material.dart';
 Route<T> powerampPlayerRoute<T>(Widget page) {
   return PageRouteBuilder<T>(
     opaque: true,
-    transitionDuration: const Duration(milliseconds: 380),
-    reverseTransitionDuration: const Duration(milliseconds: 300),
+    transitionDuration: const Duration(milliseconds: 460),
+    reverseTransitionDuration: const Duration(milliseconds: 380),
     pageBuilder: (context, animation, secondaryAnimation) => page,
     transitionsBuilder: (context, animation, secondaryAnimation, child) {
+      if (MediaQuery.disableAnimationsOf(context)) return child;
       final curve = CurvedAnimation(
         parent: animation,
-        curve: Curves.easeOutCubic,
-        reverseCurve: Curves.easeInCubic,
+        curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+        reverseCurve: Curves.easeInOutCubic,
       );
-      final slide = Tween<Offset>(
-        begin: const Offset(0, 0.14),
-        end: Offset.zero,
-      ).animate(curve);
-      final scale = Tween<double>(begin: 0.96, end: 1.0).animate(curve);
-      return FadeTransition(
-        opacity: curve,
-        child: SlideTransition(
-          position: slide,
-          child: ScaleTransition(
-            scale: scale,
-            child: RepaintBoundary(child: child),
-          ),
-        ),
+      // Slide-only GPU transform avoids full-screen FadeTransition saveLayer jank.
+      return SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(0, 1.0),
+          end: Offset.zero,
+        ).animate(curve),
+        child: RepaintBoundary(child: child),
       );
     },
   );
