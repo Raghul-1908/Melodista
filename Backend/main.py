@@ -55,7 +55,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Melodista Backend", version="2.2.0", lifespan=lifespan)
+app = FastAPI(title="Melodista Backend", version="2.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

@@ -1,7 +1,7 @@
 name: flutter_application_1
 description: "Melodista — self-hosted lossless & local Hi-Fi music player."
 publish_to: 'none'
-version: 0.1.0+1
+version: 2.1.0+2
 
 environment:
   sdk: ^3.11.5
