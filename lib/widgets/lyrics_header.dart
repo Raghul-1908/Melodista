@@ -1,5 +1,5 @@
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 class LyricsHeader extends StatefulWidget {
   const LyricsHeader({
@@ -46,11 +46,12 @@ class _LyricsHeaderState extends State<LyricsHeader> {
     final hasOffset = offsetMs != 0;
 
     Widget thumb;
-    if (widget.pictureBytes != null) {
+    if (widget.pictureBytes != null && widget.pictureBytes!.isNotEmpty) {
       thumb = Image.memory(
         widget.pictureBytes!,
         width: 42,
         height: 42,
+        cacheWidth: 128,
         fit: BoxFit.cover,
         gaplessPlayback: true,
       );
@@ -59,6 +60,7 @@ class _LyricsHeaderState extends State<LyricsHeader> {
         widget.fallbackCoverUrl!,
         width: 42,
         height: 42,
+        cacheWidth: 128,
         fit: BoxFit.cover,
         gaplessPlayback: true,
         errorBuilder: (_, _, _) => Container(
@@ -77,28 +79,33 @@ class _LyricsHeaderState extends State<LyricsHeader> {
       );
     }
 
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onVerticalDragStart: (_) => _dragDown = 0,
       onVerticalDragUpdate: (d) => _dragDown += d.delta.dy,
+      onVerticalDragCancel: () => _dragDown = 0,
       onVerticalDragEnd: (d) {
         if (_dragDown > 26 || (d.primaryVelocity ?? 0) > 220) {
           widget.onClose();
         }
+        _dragDown = 0;
       },
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 10, 16, 8),
+        padding: const EdgeInsets.fromLTRB(18, 6, 14, 6),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Container(
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(8),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.35),
+                        color: Colors.black.withValues(alpha: 0.40),
                         blurRadius: 10,
                         offset: const Offset(0, 4),
                       ),
@@ -109,9 +116,10 @@ class _LyricsHeaderState extends State<LyricsHeader> {
                     child: thumb,
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 11),
                 Expanded(
                   child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
@@ -131,7 +139,7 @@ class _LyricsHeaderState extends State<LyricsHeader> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.72),
+                          color: Colors.white.withValues(alpha: 0.78),
                           fontWeight: FontWeight.w500,
                           fontSize: 13,
                         ),
@@ -139,7 +147,7 @@ class _LyricsHeaderState extends State<LyricsHeader> {
                     ],
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 _HeaderPill(
                   tooltip: widget.centered
                       ? 'Layout: Centered (tap for Left)'
@@ -148,82 +156,111 @@ class _LyricsHeaderState extends State<LyricsHeader> {
                       ? Icons.format_align_center_rounded
                       : Icons.format_align_left_rounded,
                   active: widget.centered,
-                  onTap: widget.onToggleLayout,
+                  onTap: () {
+                    HapticFeedback.lightImpact();
+                    widget.onToggleLayout();
+                  },
                 ),
-                const SizedBox(width: 6),
                 _HeaderPill(
                   tooltip: 'Sync Offset (${offsetMs > 0 ? '+' : ''}${offsetMs}ms)',
                   icon: Icons.timer_outlined,
                   active: widget.showSyncBar || hasOffset,
                   badgeDot: hasOffset,
-                  onTap: widget.onToggleSyncBar,
+                  onTap: () {
+                    HapticFeedback.lightImpact();
+                    widget.onToggleSyncBar();
+                  },
                 ),
-                const SizedBox(width: 6),
                 _HeaderPill(
                   tooltip: 'Refresh Lyrics',
                   icon: Icons.refresh_rounded,
-                  onTap: widget.onRefresh,
+                  enabled: widget.onRefresh != null,
+                  onTap: widget.onRefresh == null
+                      ? null
+                      : () {
+                          HapticFeedback.lightImpact();
+                          widget.onRefresh!();
+                        },
                 ),
-                const SizedBox(width: 6),
                 _HeaderPill(
                   tooltip: 'Close Lyrics',
                   icon: Icons.keyboard_arrow_down_rounded,
-                  iconSize: 22,
-                  onTap: widget.onClose,
+                  iconSize: 21,
+                  onTap: () {
+                    HapticFeedback.lightImpact();
+                    widget.onClose();
+                  },
                 ),
               ],
             ),
             AnimatedSize(
-              duration: const Duration(milliseconds: 220),
+              duration: disableAnimations
+                  ? Duration.zero
+                  : const Duration(milliseconds: 220),
               curve: Curves.easeOutCubic,
               child: widget.showSyncBar
                   ? Padding(
-                      padding: const EdgeInsets.only(top: 10),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.14),
+                      padding: const EdgeInsets.only(top: 6),
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
                           ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _NudgeChip(
-                              label: '-100ms',
-                              onTap: () => widget.onNudgeOffset(-100),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.24),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.16),
                             ),
-                            const SizedBox(width: 6),
-                            GestureDetector(
-                              onTap: hasOffset ? widget.onResetOffset : null,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 4,
-                                ),
-                                child: Text(
-                                  'Sync ${offsetMs > 0 ? '+' : ''}${offsetMs}ms',
-                                  style: TextStyle(
-                                    color: hasOffset
-                                        ? Colors.white
-                                        : Colors.white70,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _NudgeChip(
+                                label: '-100ms',
+                                onTap: () {
+                                  HapticFeedback.lightImpact();
+                                  widget.onNudgeOffset(-100);
+                                },
+                              ),
+                              const SizedBox(width: 6),
+                              InkWell(
+                                borderRadius: BorderRadius.circular(14),
+                                onTap: hasOffset
+                                    ? () {
+                                        HapticFeedback.lightImpact();
+                                        widget.onResetOffset();
+                                      }
+                                    : null,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                  child: Text(
+                                    'Sync ${offsetMs > 0 ? '+' : ''}${offsetMs}ms',
+                                    style: TextStyle(
+                                      color: hasOffset
+                                          ? Colors.white
+                                          : Colors.white70,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 6),
-                            _NudgeChip(
-                              label: '+100ms',
-                              onTap: () => widget.onNudgeOffset(100),
-                            ),
-                          ],
+                              const SizedBox(width: 6),
+                              _NudgeChip(
+                                label: '+100ms',
+                                onTap: () {
+                                  HapticFeedback.lightImpact();
+                                  widget.onNudgeOffset(100);
+                                },
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     )
@@ -243,7 +280,8 @@ class _HeaderPill extends StatelessWidget {
     this.onTap,
     this.active = false,
     this.badgeDot = false,
-    this.iconSize = 18,
+    this.enabled = true,
+    this.iconSize = 17,
   });
 
   final String tooltip;
@@ -251,6 +289,7 @@ class _HeaderPill extends StatelessWidget {
   final VoidCallback? onTap;
   final bool active;
   final bool badgeDot;
+  final bool enabled;
   final double iconSize;
 
   @override
@@ -260,40 +299,51 @@ class _HeaderPill extends StatelessWidget {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(18),
-          child: Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: active
-                  ? Colors.white.withValues(alpha: 0.24)
-                  : Colors.white.withValues(alpha: 0.13),
-              border: Border.all(
-                color: active
-                    ? Colors.white.withValues(alpha: 0.30)
-                    : Colors.white.withValues(alpha: 0.10),
-              ),
-            ),
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                Icon(icon, color: Colors.white, size: iconSize),
-                if (badgeDot)
-                  Positioned(
-                    top: 6,
-                    right: 6,
-                    child: Container(
-                      width: 5.5,
-                      height: 5.5,
-                      decoration: const BoxDecoration(
-                        color: Colors.white,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
+          onTap: enabled ? onTap : null,
+          customBorder: const CircleBorder(),
+          child: SizedBox(
+            // 36x44 tap target centers 32px circles with a clean 4px uniform gap.
+            width: 36,
+            height: 44,
+            child: Center(
+              child: Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: active
+                      ? Colors.white.withValues(alpha: 0.28)
+                      : Colors.white.withValues(alpha: 0.16),
+                  border: Border.all(
+                    color: active
+                        ? Colors.white.withValues(alpha: 0.36)
+                        : Colors.white.withValues(alpha: 0.15),
                   ),
-              ],
+                ),
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Icon(
+                      icon,
+                      color: enabled ? Colors.white : Colors.white38,
+                      size: iconSize,
+                    ),
+                    if (badgeDot)
+                      Positioned(
+                        top: 5,
+                        right: 5,
+                        child: Container(
+                          width: 5.5,
+                          height: 5.5,
+                          decoration: const BoxDecoration(
+                            color: Colors.white,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             ),
           ),
         ),
@@ -313,9 +363,9 @@ class _NudgeChip extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(14),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.16),
+          color: Colors.white.withValues(alpha: 0.18),
           borderRadius: BorderRadius.circular(14),
         ),
         child: Text(

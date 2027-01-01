@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import '../api.dart';
@@ -12,12 +13,6 @@ import 'lyrics_line_widgets.dart';
 import 'lyrics_parser.dart';
 
 export 'lyrics_parser.dart';
-
-class _LyricState {
-  final int activeIndex;
-  final Map<int, double> activeProgress;
-  const _LyricState(this.activeIndex, this.activeProgress);
-}
 
 /// Full-screen lyrics view with blurred album-art backdrop and word-level sweep.
 class FullScreenLyricsView extends StatefulWidget {
@@ -56,9 +51,10 @@ class _FullScreenLyricsViewState extends State<FullScreenLyricsView>
 
   late final Ticker _ticker;
   late final AnimationController _ambientCtrl;
-  final _activeKey = GlobalKey();
+  GlobalKey _activeKey = GlobalKey();
   final _scrollCtrl = ScrollController();
-  final _lyricState = ValueNotifier<_LyricState>(const _LyricState(-1, {}));
+  final _activeIndex = ValueNotifier<int>(-1);
+  final _progressMap = ValueNotifier<Map<int, ({double p, double h})>>(const {});
   final _clock = Stopwatch()..start();
   Duration _anchorPos = Duration.zero;
   int _anchorClockMs = 0;
@@ -66,10 +62,13 @@ class _FullScreenLyricsViewState extends State<FullScreenLyricsView>
 
   late List<ResolvedLine> _resolved;
   int _lastActive = -1;
+  bool _didInitialScroll = false;
+  bool _disableAnimations = false;
   double _dragDown = 0;
   bool _showSyncBar = false;
   bool _userScrolling = false;
   Timer? _scrollResumeTimer;
+  Timer? _paletteTimer;
 
   Color _tintA = const Color(0xFF4A1818);
   Color _tintB = const Color(0xFF1A2234);
@@ -78,13 +77,36 @@ class _FullScreenLyricsViewState extends State<FullScreenLyricsView>
   void initState() {
     super.initState();
     _rebuildResolved();
-    _extractPalette();
     _ambientCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(seconds: 14),
-    )..repeat(reverse: true);
+      duration: const Duration(seconds: 22),
+    );
     _ticker = createTicker((_) => _tick())..start();
     AppSettings.revision.addListener(_onSettingsChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _tick(forceEmit: true);
+      // Defer palette decoding until after the slide transition completes.
+      _paletteTimer = Timer(const Duration(milliseconds: 460), () {
+        if (mounted) _extractPalette();
+      });
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    if (reduce != _disableAnimations ||
+        (!reduce && !_ambientCtrl.isAnimating)) {
+      _disableAnimations = reduce;
+      if (_disableAnimations) {
+        _ambientCtrl.stop();
+        _ambientCtrl.value = 0.5;
+      } else if (!_ambientCtrl.isAnimating) {
+        _ambientCtrl.repeat(reverse: true);
+      }
+    }
   }
 
   @override
@@ -94,6 +116,7 @@ class _FullScreenLyricsViewState extends State<FullScreenLyricsView>
         !identical(oldWidget.wordTimestamps, widget.wordTimestamps)) {
       _rebuildResolved();
       _lastActive = -1;
+      _didInitialScroll = false;
       _tick(forceEmit: true);
     }
     if (oldWidget.pictureBytes != widget.pictureBytes ||
@@ -166,9 +189,9 @@ class _FullScreenLyricsViewState extends State<FullScreenLyricsView>
         .toColor();
   }
 
-  double _progressForLine(ResolvedLine line, Duration now) {
-    if (now >= line.effectiveEnd) return 1.0;
-    if (now <= line.start) return 0.0;
+  ({double p, double h}) _stateForLine(ResolvedLine line, Duration now) {
+    if (now >= line.effectiveEnd) return (p: 1.0, h: 0.0);
+    if (now <= line.start) return (p: 0.0, h: 0.0);
     if (line.spans.isNotEmpty) {
       final wIdx = line.spans.lastIndexWhere((s) => s.start <= now);
       if (wIdx >= 0) {
@@ -180,7 +203,11 @@ class _FullScreenLyricsViewState extends State<FullScreenLyricsView>
               : 1.0;
           final exactChar =
               span.startChar + wFrac * (span.endChar - span.startChar);
-          return (exactChar / line.charCount).clamp(0.0, 1.0);
+          final hold = spanMs >= 650
+              ? math.sin(math.pi * wFrac) *
+                  ((spanMs - 550) / 500.0).clamp(0.0, 1.0)
+              : 0.0;
+          return (p: (exactChar / line.charCount).clamp(0.0, 1.0), h: hold);
         }
         // Drift across inter-word gaps so the highlight does not freeze.
         if (wIdx + 1 < line.spans.length) {
@@ -192,24 +219,31 @@ class _FullScreenLyricsViewState extends State<FullScreenLyricsView>
             );
             final driftChar =
                 span.endChar + gapFrac * (nextSpan.startChar - span.endChar);
-            return (driftChar / line.charCount).clamp(0.0, 1.0);
+            return (p: (driftChar / line.charCount).clamp(0.0, 1.0), h: 0.0);
           }
         }
-        return (span.endChar / line.charCount).clamp(0.0, 1.0);
+        return (p: (span.endChar / line.charCount).clamp(0.0, 1.0), h: 0.0);
       }
     }
     final spanMs = (line.effectiveEnd - line.start).inMilliseconds;
     if (spanMs > 0) {
-      return ((now - line.start).inMilliseconds / spanMs).clamp(0.0, 1.0);
+      return (p: ((now - line.start).inMilliseconds / spanMs).clamp(0.0, 1.0), h: 0.0);
     }
-    return 0.0;
+    return (p: 0.0, h: 0.0);
   }
 
-  bool _mapsEqual(Map<int, double> a, Map<int, double> b) {
+  bool _mapsEqual(
+    Map<int, ({double p, double h})> a,
+    Map<int, ({double p, double h})> b,
+  ) {
     if (a.length != b.length) return false;
     for (final e in a.entries) {
       final bv = b[e.key];
-      if (bv == null || (bv - e.value).abs() >= 0.0015) return false;
+      if (bv == null ||
+          (bv.p - e.value.p).abs() >= 0.0015 ||
+          (bv.h - e.value.h).abs() >= 0.015) {
+        return false;
+      }
     }
     return true;
   }
@@ -253,41 +287,64 @@ class _FullScreenLyricsViewState extends State<FullScreenLyricsView>
     final now = nowRaw.isNegative ? Duration.zero : nowRaw;
 
     final primary = _resolved.lastIndexWhere((l) => l.start <= now);
-    final nextProgress = <int, double>{};
+    final nextProgress = <int, ({double p, double h})>{};
     for (var k = 0; k < _resolved.length; k++) {
       final line = _resolved[k];
       if (line.start > now) break;
       if (now <= line.effectiveEnd || k == primary) {
-        nextProgress[k] = _progressForLine(line, now);
+        nextProgress[k] = _stateForLine(line, now);
       }
     }
 
-    final prev = _lyricState.value;
-    if (!forceEmit &&
-        primary == prev.activeIndex &&
-        _mapsEqual(nextProgress, prev.activeProgress)) {
+    final prevIdx = _activeIndex.value;
+    final prevMap = _progressMap.value;
+    if (!forceEmit && primary == prevIdx && _mapsEqual(nextProgress, prevMap)) {
       return;
     }
 
     final moved = primary != _lastActive;
     _lastActive = primary;
-    _lyricState.value = _LyricState(primary, nextProgress);
+    if (moved) {
+      _activeKey = GlobalKey();
+    }
+    if (primary != prevIdx) _activeIndex.value = primary;
+    _progressMap.value = nextProgress;
 
-    if (moved && !_userScrolling) {
-      _scrollToActiveLine();
+    if ((moved || !_didInitialScroll) && !_userScrolling && primary >= 0) {
+      _scrollToActiveLine(primary, instant: !_didInitialScroll);
     }
   }
 
-  void _scrollToActiveLine() {
+  void _scrollToActiveLine(int index, {bool instant = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final useInstant = instant || _disableAnimations;
       final target = _activeKey.currentContext;
-      if (mounted && target != null) {
+      if (target != null) {
+        _didInitialScroll = true;
         Scrollable.ensureVisible(
           target,
-          alignment: 0.28,
-          duration: const Duration(milliseconds: 420),
-          curve: Curves.easeOutCubic,
+          alignment: 0.31,
+          duration:
+              useInstant ? Duration.zero : const Duration(milliseconds: 620),
+          curve: const Cubic(0.22, 1.0, 0.36, 1.0),
         );
+        return;
+      }
+      if (_scrollCtrl.hasClients && _resolved.isNotEmpty) {
+        final estItemH = (AppSettings.lyricsFontSize * 2.55) + 22.0;
+        final desired = (index * estItemH - _scrollCtrl.position.viewportDimension * 0.24)
+            .clamp(0.0, _scrollCtrl.position.maxScrollExtent);
+        _didInitialScroll = true;
+        if (useInstant) {
+          _scrollCtrl.jumpTo(desired);
+        } else {
+          _scrollCtrl.animateTo(
+            desired,
+            duration: const Duration(milliseconds: 620),
+            curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+          );
+        }
       }
     });
   }
@@ -321,16 +378,18 @@ class _FullScreenLyricsViewState extends State<FullScreenLyricsView>
   void dispose() {
     AppSettings.revision.removeListener(_onSettingsChanged);
     _scrollResumeTimer?.cancel();
+    _paletteTimer?.cancel();
     _ticker.dispose();
     _ambientCtrl.dispose();
     _scrollCtrl.dispose();
-    _lyricState.dispose();
+    _activeIndex.dispose();
+    _progressMap.dispose();
     super.dispose();
   }
 
   Widget _buildBackground() {
     Widget art;
-    if (widget.pictureBytes != null) {
+    if (widget.pictureBytes != null && widget.pictureBytes!.isNotEmpty) {
       art = Image.memory(
         widget.pictureBytes!,
         cacheWidth: 96,
@@ -353,7 +412,7 @@ class _FullScreenLyricsViewState extends State<FullScreenLyricsView>
       art = ColoredBox(color: _tintA);
     }
 
-    const sat = 1.38;
+    const sat = 1.42;
     const inv = 1.0 - sat;
     const rW = 0.2126 * inv;
     const gW = 0.7152 * inv;
@@ -365,63 +424,97 @@ class _FullScreenLyricsViewState extends State<FullScreenLyricsView>
       0, 0, 0, 1, 0,
     ]);
 
-    final blurSigma = (AppSettings.lyricsBlurSigma * 1.35).clamp(18.0, 56.0);
-    final scrimAlpha = (AppSettings.lyricsGlassOpacity * 0.62).clamp(0.14, 0.52);
+    final blurSigma = (AppSettings.lyricsBlurSigma * 1.45).clamp(20.0, 60.0);
+    // Darker balanced veil keeps blurred art alive while giving silver/gold strong contrast.
+    final scrimAlpha = (AppSettings.lyricsGlassOpacity * 1.32).clamp(0.50, 0.70);
 
     return RepaintBoundary(
       child: Stack(
         fit: StackFit.expand,
         children: [
-          ColoredBox(
-            color: Color.lerp(_tintA, _tintB, 0.45) ?? const Color(0xFF1A1216),
-          ),
-          ColorFiltered(
-            colorFilter: satMatrix,
-            child: FittedBox(
-              fit: BoxFit.cover,
-              clipBehavior: Clip.hardEdge,
-              child: SizedBox(
-                width: 96,
-                height: 180,
-                child: ImageFiltered(
-                  imageFilter: ImageFilter.blur(
-                    sigmaX: (blurSigma * 0.28).clamp(6.0, 16.0),
-                    sigmaY: (blurSigma * 0.28).clamp(6.0, 16.0),
-                    tileMode: TileMode.mirror,
-                  ),
-                  child: art,
+          RepaintBoundary(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ColoredBox(
+                  color: Color.lerp(_tintA, _tintB, 0.45) ??
+                      const Color(0xFF1A1216),
                 ),
-              ),
+                ColorFiltered(
+                  colorFilter: satMatrix,
+                  child: FittedBox(
+                    fit: BoxFit.cover,
+                    clipBehavior: Clip.hardEdge,
+                    child: SizedBox(
+                      width: 96,
+                      height: 180,
+                      child: ImageFiltered(
+                        imageFilter: ImageFilter.blur(
+                          sigmaX: (blurSigma * 0.28).clamp(6.0, 16.0),
+                          sigmaY: (blurSigma * 0.28).clamp(6.0, 16.0),
+                          tileMode: TileMode.mirror,
+                        ),
+                        child: art,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-          AnimatedBuilder(
-            animation: _ambientCtrl,
-            builder: (context, _) {
-              final t = Curves.easeInOut.transform(_ambientCtrl.value);
-              return DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: RadialGradient(
-                    center: Alignment(-0.55 + 1.1 * t, -0.45 + 0.5 * t),
-                    radius: 1.15,
-                    colors: [
-                      _tintA.withValues(alpha: 0.55),
-                      _tintB.withValues(alpha: 0.35),
-                      Colors.black.withValues(alpha: scrimAlpha + 0.14),
-                    ],
-                  ),
+          if (_disableAnimations)
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: const Alignment(0.0, -0.20),
+                  radius: 1.15,
+                  colors: [
+                    _tintA.withValues(alpha: 0.48),
+                    _tintB.withValues(alpha: 0.30),
+                    Colors.black.withValues(alpha: scrimAlpha),
+                  ],
                 ),
-              );
-            },
-          ),
+              ),
+            )
+          else
+            AnimatedBuilder(
+              animation: _ambientCtrl,
+              builder: (context, _) {
+                final t = Curves.easeInOut.transform(_ambientCtrl.value);
+                return DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: Alignment(-0.55 + 1.1 * t, -0.45 + 0.5 * t),
+                      radius: 1.15,
+                      colors: [
+                        _tintA.withValues(alpha: 0.52),
+                        _tintB.withValues(alpha: 0.32),
+                        Colors.black.withValues(alpha: scrimAlpha),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
           DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
+                stops: const [0.0, 0.26, 0.62, 1.0],
                 colors: [
-                  Colors.black.withValues(alpha: scrimAlpha * 0.85),
-                  Colors.black.withValues(alpha: scrimAlpha * 0.45),
-                  Colors.black.withValues(alpha: scrimAlpha),
+                  Colors.black.withValues(
+                    alpha: (scrimAlpha + 0.08).clamp(0.54, 0.66),
+                  ),
+                  Colors.black.withValues(
+                    alpha: (scrimAlpha * 0.48).clamp(0.20, 0.32),
+                  ),
+                  Colors.black.withValues(
+                    alpha: (scrimAlpha * 0.72).clamp(0.30, 0.46),
+                  ),
+                  Colors.black.withValues(
+                    alpha: (scrimAlpha * 0.88).clamp(0.40, 0.56),
+                  ),
                 ],
               ),
             ),
@@ -434,7 +527,10 @@ class _FullScreenLyricsViewState extends State<FullScreenLyricsView>
   @override
   Widget build(BuildContext context) {
     final centered = AppSettings.lyricsCentered;
-    final bottomPad = MediaQuery.sizeOf(context).height * 0.52;
+    final size = MediaQuery.sizeOf(context);
+    final isLandscape = size.width > size.height;
+    final topPad = isLandscape ? 28.0 : 60.0;
+    final bottomPad = size.height * (isLandscape ? 0.48 : 0.52);
 
     return Stack(
       fit: StackFit.expand,
@@ -537,108 +633,91 @@ class _FullScreenLyricsViewState extends State<FullScreenLyricsView>
                                 }
                                 return false;
                               },
-                              child: RepaintBoundary(
-                                child: ValueListenableBuilder<_LyricState>(
-                                  valueListenable: _lyricState,
-                                  builder: (context, st, _) {
-                                    return SingleChildScrollView(
-                                      controller: _scrollCtrl,
-                                      physics: const BouncingScrollPhysics(),
-                                      padding: EdgeInsets.fromLTRB(
-                                        centered ? 22 : 26,
-                                        64,
-                                        centered ? 22 : 26,
-                                        bottomPad,
-                                      ),
-                                      child: Column(
-                                        crossAxisAlignment: centered
-                                            ? CrossAxisAlignment.center
-                                            : CrossAxisAlignment.stretch,
-                                        children: [
-                                          for (var i = 0;
-                                              i < _resolved.length;
-                                              i++)
-                                            GestureDetector(
-                                              key: i == st.activeIndex
-                                                  ? _activeKey
-                                                  : null,
-                                              behavior:
-                                                  HitTestBehavior.translucent,
-                                              onTap: () {
-                                                _userScrolling = false;
-                                                _scrollResumeTimer?.cancel();
-                                                audio.seek(
-                                                  _resolved[i].source.time,
-                                                );
-                                              },
-                                              onLongPress: () {
-                                                Clipboard.setData(
-                                                  ClipboardData(
-                                                    text: _resolved[i]
-                                                        .source
-                                                        .text,
-                                                  ),
-                                                );
-                                                ScaffoldMessenger.of(context)
-                                                    .showSnackBar(
-                                                  const SnackBar(
-                                                    content: Text('Lyric copied'),
-                                                    duration:
-                                                        Duration(seconds: 1),
-                                                    behavior: SnackBarBehavior
-                                                        .floating,
-                                                  ),
-                                                );
-                                              },
-                                              child: Padding(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                  vertical: 11,
-                                                ),
-                                                child: st.activeProgress
-                                                        .containsKey(i)
-                                                    ? LyricsActiveLine(
-                                                        text: _resolved[i]
-                                                            .source
-                                                            .text,
-                                                        progress: st
-                                                            .activeProgress[i]!,
-                                                        centered: centered,
-                                                        fontSize: AppSettings
-                                                            .lyricsFontSize,
-                                                        karaokeWordGlow:
-                                                            AppSettings
-                                                                .karaokeWordGlow,
-                                                        isSecondaryOverlap: i !=
-                                                            st.activeIndex,
-                                                      )
-                                                    : LyricsInactiveLine(
-                                                        text: _resolved[i]
-                                                            .source
-                                                            .text,
-                                                        distance:
-                                                            st.activeIndex < 0
-                                                                ? i + 1
-                                                                : (i -
-                                                                        st
-                                                                            .activeIndex)
-                                                                    .abs(),
-                                                        isPast:
-                                                            st.activeIndex >= 0 &&
-                                                                i <
-                                                                    st
-                                                                        .activeIndex,
-                                                        centered: centered,
-                                                        fontSize: AppSettings
-                                                            .lyricsFontSize,
-                                                      ),
+                              child: ValueListenableBuilder<int>(
+                                valueListenable: _activeIndex,
+                                builder: (context, activeIdx, _) {
+                                  return ListView.builder(
+                                    controller: _scrollCtrl,
+                                    scrollCacheExtent:
+                                        const ScrollCacheExtent.pixels(260),
+                                    addAutomaticKeepAlives: false,
+                                    physics: const BouncingScrollPhysics(),
+                                    padding: EdgeInsets.fromLTRB(
+                                      centered ? 22 : 26,
+                                      topPad,
+                                      centered ? 22 : 26,
+                                      bottomPad,
+                                    ),
+                                    itemCount: _resolved.length,
+                                    itemBuilder: (context, i) {
+                                      final line = _resolved[i];
+                                      return RepaintBoundary(
+                                        child: GestureDetector(
+                                          key: i == activeIdx ? _activeKey : null,
+                                          behavior: HitTestBehavior.translucent,
+                                          onTap: () {
+                                            _userScrolling = false;
+                                            _scrollResumeTimer?.cancel();
+                                            audio.seek(line.source.time);
+                                          },
+                                          onLongPress: () {
+                                            Clipboard.setData(
+                                              ClipboardData(
+                                                text: line.source.text,
                                               ),
+                                            );
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(
+                                              const SnackBar(
+                                                content: Text('Lyric copied'),
+                                                duration: Duration(seconds: 1),
+                                                behavior:
+                                                    SnackBarBehavior.floating,
+                                              ),
+                                            );
+                                          },
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              vertical: 11,
                                             ),
-                                        ],
-                                      ),
-                                    );
-                                  },
-                                ),
+                                            child: ValueListenableBuilder<
+                                                Map<int, ({double p, double h})>>(
+                                              valueListenable: _progressMap,
+                                              builder: (_, progMap, _) {
+                                                final st = progMap[i];
+                                                if (st != null) {
+                                                  return LyricsActiveLine(
+                                                    text: line.source.text,
+                                                    progress: st.p,
+                                                    heldGlow: st.h,
+                                                    centered: centered,
+                                                    fontSize: AppSettings
+                                                        .lyricsFontSize,
+                                                    karaokeWordGlow: AppSettings
+                                                        .karaokeWordGlow,
+                                                    isSecondaryOverlap:
+                                                        i != activeIdx,
+                                                  );
+                                                }
+                                                return LyricsInactiveLine(
+                                                  text: line.source.text,
+                                                  distance: activeIdx < 0
+                                                      ? i + 1
+                                                      : (i - activeIdx).abs(),
+                                                  isPast: activeIdx >= 0 &&
+                                                      i < activeIdx,
+                                                  centered: centered,
+                                                  fontSize: AppSettings
+                                                      .lyricsFontSize,
+                                                );
+                                              },
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  );
+                                },
                               ),
                             ),
                           ),
@@ -648,10 +727,12 @@ class _FullScreenLyricsViewState extends State<FullScreenLyricsView>
                 onTap: widget.onClose,
                 onVerticalDragStart: (_) => _dragDown = 0,
                 onVerticalDragUpdate: (d) => _dragDown += d.delta.dy,
+                onVerticalDragCancel: () => _dragDown = 0,
                 onVerticalDragEnd: (d) {
                   if (_dragDown > 28 || (d.primaryVelocity ?? 0) > 260) {
                     widget.onClose();
                   }
+                  _dragDown = 0;
                 },
                 child: Padding(
                   padding: const EdgeInsets.only(top: 6, bottom: 10),
