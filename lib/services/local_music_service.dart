@@ -28,6 +28,8 @@ class LocalMusicService {
   static final Set<String> _failedArt = {};
   static final Map<String, Map<String, dynamic>> _techCache = {};
   static String? _offlineDir;
+  static String? _notifArtDir;
+  static int _notifArtSeq = 0;
 
   static Uint8List? getCachedArt(String uri, {bool fullRes = false}) {
     final map = fullRes ? _fullArtCache : _artCache;
@@ -304,6 +306,89 @@ class LocalMusicService {
       debugPrint('[LocalMusic] failed to load tech info: $e');
     }
     return song;
+  }
+
+  static Future<String> _getNotifArtDir() async {
+    if (_notifArtDir != null) return _notifArtDir!;
+    if (Platform.isAndroid) {
+      try {
+        final d = await _channel.invokeMethod<String>('getNotifArtDir');
+        if (d != null && d.isNotEmpty) {
+          _notifArtDir = d;
+          return d;
+        }
+      } catch (e) {
+        debugPrint('[LocalMusic] getNotifArtDir failed: $e');
+      }
+    }
+    final fallback =
+        Directory('${Directory.systemTemp.path}/notif_art');
+    if (!fallback.existsSync()) fallback.createSync(recursive: true);
+    _notifArtDir = fallback.path;
+    return _notifArtDir!;
+  }
+
+  static Future<Uri?> writeNotificationArtFile(Song song) async {
+    final seq = ++_notifArtSeq;
+    try {
+      final uri = song.localUri;
+      Uint8List? bytes;
+      if (uri != null && uri.isNotEmpty) {
+        bytes = getCachedArt(uri, fullRes: true);
+      }
+      if ((bytes == null || bytes.isEmpty) && uri != null && uri.isNotEmpty) {
+        bytes = await loadArtForUri(uri, fullRes: true);
+        if (seq != _notifArtSeq) return null;
+      }
+      if (bytes == null || bytes.isEmpty) {
+        if (song.pictureBytes != null && song.pictureBytes!.isNotEmpty) {
+          bytes = song.pictureBytes;
+        } else if (uri != null && uri.isNotEmpty) {
+          bytes = getCachedArt(uri, fullRes: false);
+        }
+      }
+      if (bytes == null || bytes.isEmpty || seq != _notifArtSeq) return null;
+
+      final dirPath = await _getNotifArtDir();
+      if (seq != _notifArtSeq) return null;
+      final dir = Directory(dirPath);
+      if (!dir.existsSync()) {
+        await dir.create(recursive: true);
+      }
+
+      final safeId = song.sid.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+      final fileName = 'art_${safeId}_${bytes.length}.jpg';
+      final targetPath = '$dirPath/$fileName';
+      final targetFile = File(targetPath);
+
+      if (!targetFile.existsSync() || targetFile.lengthSync() != bytes.length) {
+        final tmpFile = File('$targetPath.part');
+        await tmpFile.writeAsBytes(bytes, flush: true);
+        if (seq != _notifArtSeq) {
+          try {
+            if (tmpFile.existsSync()) await tmpFile.delete();
+          } catch (_) {}
+          return null;
+        }
+        await tmpFile.rename(targetPath);
+      }
+
+      if (seq != _notifArtSeq) return null;
+      for (final entity in dir.listSync()) {
+        if (seq != _notifArtSeq) return null;
+        if (entity is File && entity.path != targetFile.path) {
+          try {
+            entity.deleteSync();
+          } catch (e) {
+            debugPrint('[LocalMusic] failed to delete stale notif art: $e');
+          }
+        }
+      }
+      return seq == _notifArtSeq ? Uri.file(targetPath) : null;
+    } catch (e) {
+      debugPrint('[LocalMusic] writeNotificationArtFile failed: $e');
+      return null;
+    }
   }
 
   static Future<String> _getOfflineDir() async {

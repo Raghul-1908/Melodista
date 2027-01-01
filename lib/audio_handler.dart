@@ -88,12 +88,20 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
   final _queue = QueueManager();
   int _generation = 0;
   bool _advancing = false;
+  bool _stopping = false;
   bool _crossfadeTriggered = false;
   double _targetVolume = 1.0;
   Timer? _fadeTimer;
+  Timer? _volFadeTimer;
+  int _volFadeSeq = 0;
+  Completer<void>? _pendingPauseCompleter;
+  Future<void>? _activePauseOp;
   Timer? _sleepTicker;
   DateTime? _sleepDeadline;
   AudioServiceRepeatMode repeat = AudioServiceRepeatMode.none;
+
+  bool get _isDirectMode =>
+      dsp.isBitPerfectActive || AppSettings.dspExclusiveMode;
 
   List<Song> get songs => _queue.songs;
   int get index => _queue.index;
@@ -130,12 +138,16 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
         error.value = 'Playback failed: ${_describe(e)}';
       },
     );
-    _playingSub = p.playingStream.listen((_) => _publish());
+    _playingSub = p.playingStream.listen(
+      (isPlaying) => _publish(playingOverride: isPlaying),
+    );
     _durSub = p.durationStream.listen((d) {
+      if (_stopping) return;
       final item = mediaItem.value;
       if (item != null && d != null) mediaItem.add(item.copyWith(duration: d));
     });
     _procSub = p.processingStateStream.listen((s) {
+      if (_stopping) return;
       if (s == ProcessingState.completed) {
         if (sleepAtTrackEnd.value) {
           sleepAtTrackEnd.value = false;
@@ -150,27 +162,24 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
     });
     _posSub = p.positionStream.listen((pos) {
       if (!_posCtrl.isClosed) _posCtrl.add(pos);
+      if (_stopping) return;
       final d = p.duration;
       final cf = AppSettings.crossfadeSeconds;
       if (cf > 0 &&
           !_crossfadeTriggered &&
+          !_isDirectMode &&
           p.playing &&
           d != null &&
           d > Duration(seconds: cf + 2) &&
           repeat != AudioServiceRepeatMode.one &&
           (_queue.peekNextIndex(repeatAll: repeat == AudioServiceRepeatMode.all) >= 0) &&
           d - pos <= Duration(seconds: cf)) {
-        final bpActive = dsp.isBitPerfectActive;
-        final unityLocked = bpActive &&
-            (AppSettings.dspExclusiveMode || AppSettings.hardwareVolumeLock);
-        if (!unityLocked) {
-          _crossfadeTriggered = true;
-          unawaited(_performCrossfade(cf));
-        }
+        _crossfadeTriggered = true;
+        unawaited(_performCrossfade(cf));
       }
     });
     _sidSub = p.androidAudioSessionIdStream.listen((sid) {
-      if (sid != null && sid > 0) {
+      if (!_stopping && sid != null && sid > 0) {
         unawaited(dsp.attachSessionId(sid));
       }
     });
@@ -217,6 +226,13 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   Future<void> jumpToIndex(int i) async {
+    if (i < 0 || i >= _queue.length) return;
+    final cf = AppSettings.crossfadeSeconds;
+    if (cf > 0 && !_isDirectMode && playing && i != _queue.index) {
+      final dir = i >= _queue.index ? 1 : -1;
+      await _performCrossfade(cf, targetIndex: i, direction: dir);
+      return;
+    }
     final dir = _queue.jumpTo(i);
     if (dir == null) return;
     navDirection.value = dir;
@@ -307,9 +323,55 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
     return remoteUri;
   }
 
-  void _emitSongMeta(Song song) {
+  void _cancelVolFade() {
+    _volFadeSeq++;
+    _volFadeTimer?.cancel();
+    _volFadeTimer = null;
+    final pending = _pendingPauseCompleter;
+    _pendingPauseCompleter = null;
+    if (pending != null && !pending.isCompleted) {
+      pending.complete();
+    }
+  }
+
+  void _startVolumeFade({
+    required AudioPlayer p,
+    required int fadeSeq,
+    required double fromVol,
+    required double toVol,
+    required int durationMs,
+    required bool useSine,
+  }) {
+    const steps = 10;
+    final stepMs = (durationMs / steps).round().clamp(10, 100);
+    var step = 0;
+    _volFadeTimer = Timer.periodic(Duration(milliseconds: stepMs), (timer) {
+      if (fadeSeq != _volFadeSeq || _stopping || p != player) {
+        timer.cancel();
+        if (_volFadeTimer == timer) _volFadeTimer = null;
+        return;
+      }
+      step++;
+      final t = (step / steps).clamp(0.0, 1.0);
+      final eased = useSine
+          ? math.sin(t * math.pi / 2)
+          : (1.0 - math.cos(t * math.pi / 2));
+      final gain = (fromVol + (toVol - fromVol) * eased).clamp(0.0, 1.0);
+      unawaited(p.setVolume(gain));
+      if (step >= steps) {
+        timer.cancel();
+        if (_volFadeTimer == timer) _volFadeTimer = null;
+      }
+    });
+  }
+
+  void _emitSongMeta(Song song, {int? generation}) {
+    if (_stopping) return;
     current.value = song;
     queueList.value = _queue.songs;
+    final initialArtUri = song.isLocal
+        ? null
+        : Uri.parse('${Config.baseUrl}/cover/${song.playId}');
     mediaItem.add(
       MediaItem(
         id: song.sid,
@@ -318,11 +380,29 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
         album: song.album,
         duration:
             song.duration != null ? Duration(seconds: song.duration!) : null,
-        artUri: song.isLocal
-            ? null
-            : Uri.parse('${Config.baseUrl}/cover/${song.playId}'),
+        artUri: initialArtUri,
       ),
     );
+    final gen = generation ?? _generation;
+    if (song.isLocal) {
+      unawaited(_refreshNotifArtAsync(song, gen));
+    } else {
+      final offlineCopy = LocalMusicService.findOfflineCopy(song.sid);
+      if (offlineCopy != null) {
+        unawaited(_refreshNotifArtAsync(offlineCopy, gen));
+      }
+    }
+  }
+
+  Future<void> _refreshNotifArtAsync(Song song, int generation) async {
+    final artUri = await LocalMusicService.writeNotificationArtFile(song);
+    if (artUri == null) return;
+    if (_stopping || generation != _generation) return;
+    if (current.value?.sid != song.sid) return;
+    final item = mediaItem.value;
+    if (item == null || item.id != song.sid) return;
+    if (item.artUri == artUri) return;
+    mediaItem.add(item.copyWith(artUri: artUri));
   }
 
   void _enrichLocalAsync(Song song, int generation, int songIdx) {
@@ -340,6 +420,8 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
 
   Future<void> _load() async {
     _fadeTimer?.cancel();
+    _fadeTimer = null;
+    _cancelVolFade();
     _crossfadeTriggered = false;
     final generation = ++_generation;
     final songIdx = _queue.index;
@@ -350,19 +432,19 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
     unawaited(_standby.stop());
 
     // Emit song metadata immediately so opening a track feels instant (no stall!)
-    _emitSongMeta(song);
+    _emitSongMeta(song, generation: generation);
     _enrichLocalAsync(song, generation, songIdx);
 
     Uri? remoteUri;
     try {
       final prefs = await SharedPreferences.getInstance();
       final token = prefs.getString('token');
-      if (generation != _generation) return;
+      if (generation != _generation || _stopping) return;
 
       remoteUri = await _prepareSource(player, song, token);
-      if (generation != _generation) return;
+      if (generation != _generation || _stopping) return;
 
-      final bpActive = dsp.isBitPerfectActive;
+      final bpActive = _isDirectMode;
       final effectiveSpeed = bpActive ? 1.0 : speed.value;
       if (effectiveSpeed != 1.0 || player.speed != effectiveSpeed) {
         unawaited(player.setSpeed(effectiveSpeed));
@@ -396,14 +478,35 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
 
       if (AppSettings.dacWarmupMs > 0) {
         await Future<void>.delayed(Duration(milliseconds: AppSettings.dacWarmupMs));
-        if (generation != _generation) return;
+        if (generation != _generation || _stopping) return;
       }
 
-      // Start audio immediately, then apply DSP layer asynchronously (no blocking lag!)
-      unawaited(player.play());
-      unawaited(
-        dsp.applyBitPerfectLayer(sampleRate: song.sampleRate ?? 44100),
-      );
+      final activePause = _activePauseOp;
+      if (activePause != null) {
+        await activePause;
+        if (generation != _generation || _stopping) return;
+      }
+
+      if (bpActive) {
+        // Configure the preferred mixer format before ExoPlayer opens its AudioTrack.
+        await dsp.applyBitPerfectLayer(sampleRate: song.sampleRate ?? 44100);
+        if (generation != _generation || _stopping) return;
+        unawaited(
+          player.play().catchError((Object e) {
+            developer.log('play error: $e');
+          }),
+        );
+      } else {
+        // Start audio immediately, then apply DSP layer asynchronously.
+        unawaited(
+          player.play().catchError((Object e) {
+            developer.log('play error: $e');
+          }),
+        );
+        unawaited(
+          dsp.applyBitPerfectLayer(sampleRate: song.sampleRate ?? 44100),
+        );
+      }
       unawaited(LocalMusicService.recordRecent(song));
 
       if (!song.isLocal && token != null) {
@@ -421,11 +524,13 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
       // A newer song replaced this one.
     } catch (e) {
       developer.log('load failed: $e');
-      if (generation == _generation) {
-        await player.stop();
+      if (generation == _generation && !_stopping) {
+        await player.stop().catchError((Object stopErr) {
+          developer.log('stop after load error failed: $stopErr');
+        });
         final reason =
             remoteUri == null ? _describe(e) : await _diagnose(remoteUri, e);
-        if (generation == _generation) {
+        if (generation == _generation && !_stopping) {
           error.value = 'Could not play ${song.name}: $reason';
         }
       }
@@ -433,50 +538,64 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   /// True overlapping equal-power dual-player crossfade!
-  Future<void> _performCrossfade(int seconds) async {
+  Future<void> _performCrossfade(
+    int seconds, {
+    int? targetIndex,
+    int? direction,
+  }) async {
     if (_queue.isEmpty) return;
-    final nextIdx =
+    final nextIdx = targetIndex ??
         _queue.peekNextIndex(repeatAll: repeat == AudioServiceRepeatMode.all);
-    if (nextIdx < 0) return;
+    if (nextIdx < 0 || nextIdx >= _queue.length) return;
+
+    _fadeTimer?.cancel();
+    _fadeTimer = null;
+    _cancelVolFade();
 
     final outgoing = player;
     final incoming = _standby;
     final nextSong = _queue.songs[nextIdx];
     final generation = ++_generation;
+    var swapped = false;
+
+    unawaited(incoming.stop());
 
     try {
       final prefs = await SharedPreferences.getInstance();
       final token = prefs.getString('token');
-      if (generation != _generation) return;
+      if (generation != _generation || _stopping) return;
 
       await _prepareSource(incoming, nextSong, token);
-      if (generation != _generation) return;
+      if (generation != _generation || _stopping) return;
 
       await incoming.setVolume(0.0);
       await incoming.setSpeed(speed.value);
       unawaited(incoming.play());
 
+      final dir = direction ?? (nextIdx >= _queue.index ? 1 : -1);
       _usingA = !_usingA;
+      swapped = true;
       _queue.jumpTo(nextIdx);
       _crossfadeTriggered = false;
-      navDirection.value = 1;
+      navDirection.value = dir;
       _bindActiveStreams();
-      _emitSongMeta(nextSong);
+      _publish();
+      _emitSongMeta(nextSong, generation: generation);
       _enrichLocalAsync(nextSong, generation, nextIdx);
       unawaited(LocalMusicService.recordRecent(nextSong));
       unawaited(dsp.attachSessionId(incoming.androidAudioSessionId ?? 0));
 
-      final outStartVol = _targetVolume;
-      final inTargetVol = _targetVolume;
+      final outStartVol = outgoing.volume.clamp(0.0, 1.0);
+      final inTargetVol = _targetVolume.clamp(0.0, 1.0);
       const steps = 24;
       final stepMs = (seconds * 1000 / steps).round().clamp(40, 400);
       var step = 0;
 
-      _fadeTimer?.cancel();
       _fadeTimer = Timer.periodic(Duration(milliseconds: stepMs), (timer) {
         step++;
-        if (generation != _generation) {
+        if (generation != _generation || _stopping) {
           timer.cancel();
+          if (_fadeTimer == timer) _fadeTimer = null;
           unawaited(outgoing.stop());
           return;
         }
@@ -488,6 +607,7 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
         unawaited(incoming.setVolume(inGain));
         if (step >= steps) {
           timer.cancel();
+          if (_fadeTimer == timer) _fadeTimer = null;
           unawaited(outgoing.pause());
           unawaited(outgoing.stop());
           unawaited(outgoing.setVolume(inTargetVol));
@@ -508,7 +628,13 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
     } catch (e) {
       developer.log('crossfade fallback: $e');
       _crossfadeTriggered = false;
-      await _advance(auto: true);
+      if (generation == _generation && !_stopping && !swapped) {
+        final dir = _queue.jumpTo(nextIdx);
+        if (dir != null) {
+          navDirection.value = direction ?? dir;
+          await _load();
+        }
+      }
     }
   }
 
@@ -531,20 +657,22 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
     }
   }
 
-  void _publish() {
+  void _publish({bool? playingOverride}) {
+    if (_stopping) return;
     final p = player;
+    final isPlaying = playingOverride ?? p.playing;
     playbackState.add(
       PlaybackState(
         controls: [
           MediaControl.skipToPrevious,
-          p.playing ? MediaControl.pause : MediaControl.play,
+          isPlaying ? MediaControl.pause : MediaControl.play,
           MediaControl.skipToNext,
         ],
         systemActions: const {MediaAction.seek},
         androidCompactActionIndices: const [0, 1, 2],
         processingState:
             AudioProcessingState.values.byName(p.processingState.name),
-        playing: p.playing,
+        playing: isPlaying,
         updatePosition: p.position,
         bufferedPosition: p.bufferedPosition,
         speed: p.speed,
@@ -557,19 +685,152 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
     );
   }
 
+  Future<void> _pausePlayerNow(AudioPlayer p) {
+    final op = p.pause().catchError((Object e) {
+      developer.log('pause error: $e');
+    });
+    _activePauseOp = op;
+    op.whenComplete(() {
+      if (identical(_activePauseOp, op)) {
+        _activePauseOp = null;
+      }
+    });
+    return op;
+  }
+
   @override
-  Future<void> play() => player.play();
+  Future<void> play() async {
+    _cancelVolFade();
+    final p = player;
+    final fadeSeq = _volFadeSeq;
+    final activePause = _activePauseOp;
+    if (activePause != null) {
+      await activePause;
+      if (fadeSeq != _volFadeSeq || _stopping || p != player) return;
+    }
+    if (_isDirectMode) {
+      _targetVolume = 1.0;
+      await p.setVolume(1.0);
+      return p.play();
+    }
+    final targetVol = _targetVolume.clamp(0.0, 1.0);
+    if (p.playing && p.processingState != ProcessingState.idle) {
+      final startVol = p.volume.clamp(0.0, 1.0);
+      if (startVol >= targetVol - 0.01) return;
+      _startVolumeFade(
+        p: p,
+        fadeSeq: fadeSeq,
+        fromVol: startVol,
+        toVol: targetVol,
+        durationMs: 250,
+        useSine: true,
+      );
+      return;
+    }
+    if (p.processingState == ProcessingState.completed) {
+      await p.seek(Duration.zero);
+      if (fadeSeq != _volFadeSeq || _stopping || p != player) return;
+    }
+    await p.setVolume(0.0);
+    if (fadeSeq != _volFadeSeq || _stopping || p != player) return;
+    unawaited(
+      p.play().catchError((Object e) {
+        developer.log('play error: $e');
+      }),
+    );
+    _startVolumeFade(
+      p: p,
+      fadeSeq: fadeSeq,
+      fromVol: 0.0,
+      toVol: targetVol,
+      durationMs: 250,
+      useSine: true,
+    );
+  }
+
   @override
-  Future<void> pause() {
+  Future<void> pause() async {
     _fadeTimer?.cancel();
-    unawaited(_standby.pause());
-    return player.pause();
+    _fadeTimer = null;
+    _cancelVolFade();
+    unawaited(
+      _standby.pause().catchError((Object e) {
+        developer.log('standby pause error: $e');
+      }),
+    );
+    final p = player;
+    if (_isDirectMode || !p.playing) {
+      if (_isDirectMode) {
+        _targetVolume = 1.0;
+        unawaited(p.setVolume(1.0));
+      }
+      await _pausePlayerNow(p);
+      return;
+    }
+    final startVol = p.volume.clamp(0.0, 1.0);
+    if (startVol <= 0.01) {
+      await _pausePlayerNow(p);
+      if (!_stopping && p == player) {
+        unawaited(p.setVolume(_targetVolume.clamp(0.0, 1.0)));
+      }
+      return;
+    }
+    final fadeSeq = ++_volFadeSeq;
+    final completer = Completer<void>();
+    _pendingPauseCompleter = completer;
+    const steps = 10;
+    const stepMs = 25;
+    var step = 0;
+    _volFadeTimer = Timer.periodic(const Duration(milliseconds: stepMs), (timer) {
+      if (fadeSeq != _volFadeSeq || _stopping || p != player) {
+        timer.cancel();
+        if (_volFadeTimer == timer) _volFadeTimer = null;
+        if (!completer.isCompleted) completer.complete();
+        return;
+      }
+      step++;
+      final t = (step / steps).clamp(0.0, 1.0);
+      final gain = startVol * math.cos(t * math.pi / 2);
+      unawaited(p.setVolume(gain));
+      if (step >= steps) {
+        timer.cancel();
+        if (_volFadeTimer == timer) _volFadeTimer = null;
+        () async {
+          try {
+            if (fadeSeq == _volFadeSeq && !_stopping && p == player) {
+              await _pausePlayerNow(p);
+            }
+            if (fadeSeq == _volFadeSeq && !_stopping && p == player) {
+              unawaited(p.setVolume(_targetVolume.clamp(0.0, 1.0)));
+            }
+          } finally {
+            if (_pendingPauseCompleter == completer) {
+              _pendingPauseCompleter = null;
+            }
+            if (!completer.isCompleted) completer.complete();
+          }
+        }();
+      }
+    });
+    return completer.future;
   }
 
   @override
   Future<void> seek(Duration position) => player.seek(position);
+
   @override
-  Future<void> skipToNext() => _advance();
+  Future<void> skipToNext() async {
+    if (_queue.isEmpty) return;
+    final cf = AppSettings.crossfadeSeconds;
+    if (cf > 0 && !_isDirectMode && playing) {
+      final nextIdx = _queue.peekNextIndex(repeatAll: true);
+      if (nextIdx >= 0 && nextIdx != _queue.index) {
+        await _performCrossfade(cf, targetIndex: nextIdx, direction: 1);
+        return;
+      }
+    }
+    await _advance();
+  }
 
   @override
   Future<void> skipToPrevious() async {
@@ -577,6 +838,14 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
     final thresh = AppSettings.skipPrevThresholdSec;
     if (thresh > 0 && player.position.inSeconds > thresh) {
       return player.seek(Duration.zero);
+    }
+    final cf = AppSettings.crossfadeSeconds;
+    if (cf > 0 && !_isDirectMode && playing) {
+      final prevIdx = (_queue.index - 1 + _queue.length) % _queue.length;
+      if (prevIdx != _queue.index) {
+        await _performCrossfade(cf, targetIndex: prevIdx, direction: -1);
+        return;
+      }
     }
     navDirection.value = -1;
     _queue.previous();
@@ -605,26 +874,45 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> onTaskRemoved() async {
-    await stop();
+    if (!playing || _pendingPauseCompleter != null) {
+      await stop();
+    }
   }
 
   @override
   Future<void> stop() async {
-    _fadeTimer?.cancel();
-    _crossfadeTriggered = false;
-    setSleepTimer(null);
-    await Future.wait([_playerA.stop(), _playerB.stop()]);
-    current.value = null;
-    _queue.clear();
-    queueList.value = const [];
-    mediaItem.add(null);
-    playbackState.add(
-      PlaybackState(
-        controls: const [],
-        processingState: AudioProcessingState.idle,
-        playing: false,
-      ),
-    );
-    return super.stop();
+    if (_stopping) return;
+    _stopping = true;
+    try {
+      _generation++;
+      _fadeTimer?.cancel();
+      _fadeTimer = null;
+      _cancelVolFade();
+      _activePauseOp = null;
+      _crossfadeTriggered = false;
+      setSleepTimer(null);
+      await Future.wait([
+        _playerA.stop().catchError((Object e) {
+          developer.log('playerA.stop failed: $e');
+        }),
+        _playerB.stop().catchError((Object e) {
+          developer.log('playerB.stop failed: $e');
+        }),
+      ]);
+      current.value = null;
+      _queue.clear();
+      queueList.value = const [];
+      mediaItem.add(null);
+      playbackState.add(
+        PlaybackState(
+          controls: const [],
+          processingState: AudioProcessingState.idle,
+          playing: false,
+        ),
+      );
+      await super.stop();
+    } finally {
+      _stopping = false;
+    }
   }
 }

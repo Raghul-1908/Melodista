@@ -128,10 +128,24 @@ class DspService {
   final ValueNotifier<int> virtualizerStrength = ValueNotifier(450);
 
   final ValueNotifier<int> reverbPreset = ValueNotifier(0);
+  final ValueNotifier<bool> reverbSupported = ValueNotifier(false);
 
   final ValueNotifier<AudioOutputInfo?> outputInfo = ValueNotifier(null);
 
   int _sessionId = 0;
+  int _lastSyncedSessionId = 0;
+  ({
+    String mode,
+    int sampleRate,
+    String sampleRateMode,
+    int targetSampleRate,
+    int bitDepth,
+    String upsampleMode,
+    bool bypassSystemEffects,
+    String driverMode,
+    bool exclusive,
+    bool bypassDsp,
+  })? _lastBitPerfectConfig;
   AndroidEqualizer? _equalizer;
   VoidCallback? onBtDisconnected;
 
@@ -145,6 +159,7 @@ class DspService {
     if (Platform.isAndroid) {
       _channel.setMethodCallHandler((call) async {
         if (call.method == 'onOutputChanged' && call.arguments is Map) {
+          _lastBitPerfectConfig = null;
           outputInfo.value =
               AudioOutputInfo.fromMap(call.arguments as Map<dynamic, dynamic>);
           unawaited(_syncAllNativeEffects());
@@ -160,7 +175,8 @@ class DspService {
           : 44100,
     );
     player.androidAudioSessionIdStream.listen((sid) {
-      if (sid != null && sid > 0) {
+      if (sid != null && sid > 0 &&
+          (sid != _sessionId || sid != _lastSyncedSessionId)) {
         _sessionId = sid;
         _syncAllNativeEffects();
       }
@@ -234,29 +250,51 @@ class DspService {
   }
 
   Future<AudioOutputInfo?> applyBitPerfectLayer({int sampleRate = 44100}) async {
+    final cfg = (
+      mode: AppSettings.bitPerfectMode,
+      sampleRate: sampleRate,
+      sampleRateMode: AppSettings.sampleRateMode,
+      targetSampleRate: AppSettings.bitPerfectSampleRate,
+      bitDepth: AppSettings.outputBitDepth,
+      upsampleMode: AppSettings.upsampleMode,
+      bypassSystemEffects: AppSettings.bypassSystemEffects,
+      driverMode: AppSettings.audioDriverMode,
+      exclusive: AppSettings.dspExclusiveMode,
+      bypassDsp: AppSettings.bitPerfectBypassDsp,
+    );
+    if (cfg == _lastBitPerfectConfig && outputInfo.value != null) {
+      if (_sessionId != _lastSyncedSessionId) {
+        await _syncAllNativeEffects();
+      }
+      return outputInfo.value;
+    }
+
     if (Platform.isAndroid) {
       try {
         final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
           'setBitPerfect',
           {
-            'mode': AppSettings.bitPerfectMode,
+            'mode': cfg.mode,
             'enabled': AppSettings.bitPerfect,
-            'trackSampleRate': sampleRate,
-            'sampleRateMode': AppSettings.sampleRateMode,
-            'targetSampleRate': AppSettings.bitPerfectSampleRate,
-            'bitDepth': AppSettings.outputBitDepth,
-            'upsampleMode': AppSettings.upsampleMode,
-            'exclusiveMode': AppSettings.dspExclusiveMode,
-            'bypassSystemEffects': AppSettings.bypassSystemEffects,
-            'driverMode': AppSettings.audioDriverMode,
+            'trackSampleRate': cfg.sampleRate,
+            'sampleRateMode': cfg.sampleRateMode,
+            'targetSampleRate': cfg.targetSampleRate,
+            'bitDepth': cfg.bitDepth,
+            'upsampleMode': cfg.upsampleMode,
+            'exclusiveMode': cfg.exclusive,
+            'bypassSystemEffects': cfg.bypassSystemEffects,
+            'driverMode': cfg.driverMode,
           },
         );
         if (raw != null) {
           outputInfo.value = AudioOutputInfo.fromMap(raw);
+          _lastBitPerfectConfig = cfg;
         }
       } catch (e) {
         debugPrint('[DSP] setBitPerfect failed: $e');
       }
+    } else {
+      _lastBitPerfectConfig = cfg;
     }
     await _syncAllNativeEffects();
     return outputInfo.value;
@@ -269,7 +307,16 @@ class DspService {
         'getAudioOutputInfo',
       );
       if (raw != null) {
-        outputInfo.value = AudioOutputInfo.fromMap(raw);
+        final prev = outputInfo.value;
+        final next = AudioOutputInfo.fromMap(raw);
+        if (prev == null ||
+            next.deviceName != prev.deviceName ||
+            next.deviceType != prev.deviceType ||
+            next.usbVid != prev.usbVid ||
+            next.usbPid != prev.usbPid) {
+          _lastBitPerfectConfig = null;
+        }
+        outputInfo.value = next;
       }
     } catch (e) {
       debugPrint('[DSP] refreshOutputInfo failed: $e');
@@ -281,6 +328,7 @@ class DspService {
     if (!Platform.isAndroid || _sessionId <= 0 || _bypassDsp) {
       dynamicsActive.value = false;
       await _applyHardwareEq();
+      _lastSyncedSessionId = _sessionId;
       return;
     }
     try {
@@ -297,10 +345,14 @@ class DspService {
         'enabled': virtualizerEnabled.value,
         'strength': virtualizerStrength.value,
       });
-      await _channel.invokeMethod('setReverb', {
-        'sessionId': _sessionId,
-        'preset': reverbPreset.value,
-      });
+      if (reverbSupported.value) {
+        final ok = await _channel.invokeMethod<bool>('setReverb', {
+          'sessionId': _sessionId,
+          'preset': reverbPreset.value,
+        });
+        reverbSupported.value = ok == true;
+      }
+      _lastSyncedSessionId = _sessionId;
     } catch (e) {
       debugPrint('[DSP] failed to sync native effects: $e');
     }
@@ -449,11 +501,13 @@ class DspService {
     reverbPreset.value = preset;
     final p = await SharedPreferences.getInstance();
     await p.setInt('dsp_reverb', preset);
+    if (!reverbSupported.value) return;
     if (Platform.isAndroid && _sessionId > 0 && !_bypassDsp) {
-      await _channel.invokeMethod('setReverb', {
+      final ok = await _channel.invokeMethod<bool>('setReverb', {
         'sessionId': _sessionId,
         'preset': preset,
       });
+      if (ok != true) reverbSupported.value = false;
     }
   }
 

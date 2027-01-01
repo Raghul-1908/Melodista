@@ -27,7 +27,6 @@ import android.media.audiofx.AudioEffect
 import android.media.audiofx.BassBoost
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.LoudnessEnhancer
-import android.media.audiofx.PresetReverb
 import android.media.audiofx.Virtualizer
 import android.net.Uri
 import android.os.Build
@@ -69,13 +68,18 @@ class MainActivity : AudioServiceActivity() {
     private var bassBoost: BassBoost? = null
     private var virtualizer: Virtualizer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
-    private var presetReverb: PresetReverb? = null
     private var dynamicsProcessing: DynamicsProcessing? = null
 
     private var bitPerfectMode: String = "off"
     private var bitPerfectEnabled: Boolean = false
     private var bitPerfectActive: Boolean = false
     private var bitPerfectMixerActive: Boolean = false
+    private var lastAppliedMixerRate: Int = 0
+    private var lastAppliedMixerEnc: Int = AudioFormat.ENCODING_INVALID
+    private var lastAppliedBitPerfect: Boolean = false
+    private var lastAppliedMixerDeviceId: Int = -1
+    private var lastAppliedMixerActive: Boolean = false
+    private var lastAppliedMixerFormatLabel: String = "Auto"
     private var lastTrackSampleRate: Int = 44100
     private var lastSampleRateMode: String = "variable"
     private var lastTargetSampleRate: Int = 0
@@ -142,12 +146,10 @@ class MainActivity : AudioServiceActivity() {
         try { bassBoost?.release() } catch (e: Exception) { Log.d(logTag, "release bassBoost failed", e) }
         try { virtualizer?.release() } catch (e: Exception) { Log.d(logTag, "release virtualizer failed", e) }
         try { loudnessEnhancer?.release() } catch (e: Exception) { Log.d(logTag, "release loudnessEnhancer failed", e) }
-        try { presetReverb?.release() } catch (e: Exception) { Log.d(logTag, "release presetReverb failed", e) }
         dynamicsProcessing = null
         bassBoost = null
         virtualizer = null
         loudnessEnhancer = null
-        presetReverb = null
         boundSessionId = 0
     }
 
@@ -179,7 +181,6 @@ class MainActivity : AudioServiceActivity() {
         try { bassBoost = BassBoost(0, sessionId) } catch (e: Exception) { Log.d(logTag, "BassBoost init failed", e) }
         try { virtualizer = Virtualizer(0, sessionId) } catch (e: Exception) { Log.d(logTag, "Virtualizer init failed", e) }
         try { loudnessEnhancer = LoudnessEnhancer(sessionId) } catch (e: Exception) { Log.d(logTag, "LoudnessEnhancer init failed", e) }
-        try { presetReverb = PresetReverb(0, sessionId) } catch (e: Exception) { Log.d(logTag, "PresetReverb init failed", e) }
     }
 
     private fun applyAmplifierDynamics(call: io.flutter.plugin.common.MethodCall): Boolean {
@@ -410,6 +411,10 @@ class MainActivity : AudioServiceActivity() {
             }
 
             override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                val removedIds = removedDevices?.map { it.id }?.toSet() ?: emptySet()
+                if (lastAppliedMixerDeviceId != -1 && lastAppliedMixerDeviceId in removedIds) {
+                    resetMixerCache()
+                }
                 val btRemoved = removedDevices?.any {
                     it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
                         it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
@@ -457,6 +462,15 @@ class MainActivity : AudioServiceActivity() {
         } catch (e: Exception) {
             Log.d(logTag, "Failed to close external audio effect session", e)
         }
+    }
+
+    private fun resetMixerCache() {
+        lastAppliedMixerRate = 0
+        lastAppliedMixerEnc = AudioFormat.ENCODING_INVALID
+        lastAppliedBitPerfect = false
+        lastAppliedMixerDeviceId = -1
+        lastAppliedMixerActive = false
+        lastAppliedMixerFormatLabel = "Auto"
     }
 
     private fun configureBitPerfect(
@@ -526,6 +540,7 @@ class MainActivity : AudioServiceActivity() {
         var activeSampleRate = baseDesiredSr
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && dev != null) {
+            val devId = dev.id
             try {
                 val supported = am.getSupportedMixerAttributes(dev)
                 val bitPerfectChoices = supported.filter {
@@ -546,23 +561,55 @@ class MainActivity : AudioServiceActivity() {
                         it.format.sampleRate == baseDesiredSr
                     } ?: bitPerfectChoices.maxByOrNull { it.format.sampleRate }!!
 
-                    bitPerfectMixerActive = am.setPreferredMixerAttributes(attrs, dev, chosen)
-                    if (bitPerfectMixerActive) {
-                        activeSampleRate = chosen.format.sampleRate
-                        activeFormatLabel = when (chosen.format.encoding) {
-                            AudioFormat.ENCODING_PCM_16BIT -> "16-bit"
-                            AudioFormat.ENCODING_PCM_24BIT_PACKED -> "24-bit"
-                            AudioFormat.ENCODING_PCM_32BIT -> "32-bit"
-                            AudioFormat.ENCODING_PCM_FLOAT -> "Float32"
-                            else -> activeFormatLabel
+                    val chosenRate = chosen.format.sampleRate
+                    val chosenEnc = chosen.format.encoding
+                    val mixerChanged = !lastAppliedBitPerfect ||
+                        !lastAppliedMixerActive ||
+                        lastAppliedMixerDeviceId != devId ||
+                        lastAppliedMixerRate != chosenRate ||
+                        lastAppliedMixerEnc != chosenEnc
+
+                    if (mixerChanged) {
+                        val applied = am.setPreferredMixerAttributes(attrs, dev, chosen)
+                        bitPerfectMixerActive = applied
+                        if (applied) {
+                            lastAppliedBitPerfect = true
+                            lastAppliedMixerActive = true
+                            lastAppliedMixerDeviceId = devId
+                            lastAppliedMixerRate = chosenRate
+                            lastAppliedMixerEnc = chosenEnc
+                            lastAppliedMixerFormatLabel = when (chosenEnc) {
+                                AudioFormat.ENCODING_PCM_16BIT -> "16-bit"
+                                AudioFormat.ENCODING_PCM_24BIT_PACKED -> "24-bit"
+                                AudioFormat.ENCODING_PCM_32BIT -> "32-bit"
+                                AudioFormat.ENCODING_PCM_FLOAT -> "Float32"
+                                else -> activeFormatLabel
+                            }
+                        } else {
+                            resetMixerCache()
                         }
+                    } else {
+                        bitPerfectMixerActive = lastAppliedMixerActive
                     }
-                } else if (!shouldActivateBitPerfect) {
-                    am.clearPreferredMixerAttributes(attrs, dev)
+                    if (bitPerfectMixerActive) {
+                        activeSampleRate = chosenRate
+                        activeFormatLabel = lastAppliedMixerFormatLabel
+                    }
+                } else {
+                    if (lastAppliedMixerDeviceId == devId &&
+                        (lastAppliedBitPerfect || lastAppliedMixerActive)
+                    ) {
+                        am.clearPreferredMixerAttributes(attrs, dev)
+                    }
+                    resetMixerCache()
                 }
             } catch (e: Exception) {
+                resetMixerCache()
+                bitPerfectMixerActive = false
                 Log.d(logTag, "Failed to configure preferred mixer attributes", e)
             }
+        } else {
+            resetMixerCache()
         }
 
         val usbDev = inspectUsbDac()
@@ -675,6 +722,11 @@ class MainActivity : AudioServiceActivity() {
                     }
                     "getOfflineDir" -> {
                         val dir = File(filesDir, "offline_tracks")
+                        if (!dir.exists()) dir.mkdirs()
+                        result.success(dir.absolutePath)
+                    }
+                    "getNotifArtDir" -> {
+                        val dir = File(cacheDir, "notif_art")
                         if (!dir.exists()) dir.mkdirs()
                         result.success(dir.absolutePath)
                     }
@@ -803,22 +855,8 @@ class MainActivity : AudioServiceActivity() {
                         }
                     }
                     "setReverb" -> {
-                        if (bitPerfectEnabled) {
-                            result.success(false)
-                            return@setMethodCallHandler
-                        }
-                        val sid = call.argument<Int>("sessionId") ?: boundSessionId
-                        bindSession(sid)
-                        val preset = (call.argument<Int>("preset") ?: 0).toShort()
-                        try {
-                            presetReverb?.let {
-                                it.preset = preset
-                                it.enabled = preset != PresetReverb.PRESET_NONE
-                            }
-                            result.success(true)
-                        } catch (_: Exception) {
-                            result.success(false)
-                        }
+                        // just_audio 0.10.5 exposes no attachAuxEffect/setAuxEffectSendLevel API.
+                        result.success(false)
                     }
                     else -> result.notImplemented()
                 }
@@ -1209,7 +1247,7 @@ class MainActivity : AudioServiceActivity() {
                 val compressed = compressDownscaledBitmap(bmp, maxDim, quality)
                 if (compressed != null && compressed.isNotEmpty()) return compressed
             } catch (e: Exception) {
-                Log.d(logTag, "loadThumbnail failed for $uriStr", e)
+                Log.d(logTag, "loadThumbnail unavailable for $uriStr: ${e.message}")
             }
         }
 
@@ -1222,14 +1260,14 @@ class MainActivity : AudioServiceActivity() {
                     retriever.setDataSource(uri.path ?: uriStr)
                     loaded = true
                 } catch (e: Exception) {
-                    Log.d(logTag, "setDataSource(path) failed for art: $uriStr", e)
+                    Log.d(logTag, "setDataSource(path) failed for art: $uriStr: ${e.message}")
                 }
             } else {
                 try {
                     retriever.setDataSource(this, uri)
                     loaded = true
                 } catch (e: Exception) {
-                    Log.d(logTag, "setDataSource(uri) failed for art: $uriStr", e)
+                    Log.d(logTag, "setDataSource(uri) failed for art: $uriStr: ${e.message}")
                 }
                 if (!loaded) {
                     try {
@@ -1238,7 +1276,7 @@ class MainActivity : AudioServiceActivity() {
                             loaded = true
                         }
                     } catch (e: Exception) {
-                        Log.d(logTag, "setDataSource(fd) failed for art: $uriStr", e)
+                        Log.d(logTag, "setDataSource(fd) failed for art: $uriStr: ${e.message}")
                     }
                 }
             }
@@ -1250,9 +1288,9 @@ class MainActivity : AudioServiceActivity() {
                 }
             }
         } catch (e: Exception) {
-            Log.d(logTag, "Embedded art extraction failed for $uriStr", e)
+            Log.d(logTag, "Embedded art extraction failed for $uriStr: ${e.message}")
         } finally {
-            try { retriever.release() } catch (e: Exception) { Log.d(logTag, "retriever.release failed", e) }
+            try { retriever.release() } catch (e: Exception) { Log.d(logTag, "retriever.release failed: ${e.message}") }
         }
 
         // 3. Legacy MediaStore albumart URI fallback
