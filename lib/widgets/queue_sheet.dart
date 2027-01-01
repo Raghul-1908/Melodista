@@ -59,7 +59,7 @@ class QueueSheet extends StatelessWidget {
                     return const Center(
                       child: Text(
                         'Queue is empty',
-                        style: TextStyle(color: Colors.white38),
+                        style: TextStyle(color: Color(0xFFBEC3CE)),
                       ),
                     );
                   }
@@ -76,86 +76,99 @@ class QueueSheet extends StatelessWidget {
                     itemBuilder: (context, i) {
                       final song = queue[i];
                       final isCurrent = i == audio.index;
-                      return Dismissible(
-                        key: ValueKey('${song.sid}_$i'),
-                        direction: isCurrent
-                            ? DismissDirection.none
-                            : DismissDirection.endToStart,
-                        onDismissed: (_) => audio.removeFromQueue(i),
-                        background: Container(
-                          alignment: Alignment.centerRight,
-                          padding: const EdgeInsets.only(right: 20),
-                          color: Colors.redAccent.withValues(alpha: 0.2),
-                          child: const Icon(
-                            Icons.delete_outline,
-                            color: Colors.redAccent,
+                      return ReorderableDelayedDragStartListener(
+                        key: ValueKey(song.sid),
+                        index: i,
+                        child: Dismissible(
+                          direction: isCurrent
+                              ? DismissDirection.none
+                              : DismissDirection.endToStart,
+                          key: ValueKey('dismiss_${song.sid}'),
+                          onDismissed: (_) => audio.removeFromQueue(i),
+                          background: Container(
+                            alignment: Alignment.centerRight,
+                            padding: const EdgeInsets.only(right: 20),
+                            color: Colors.redAccent.withValues(alpha: 0.2),
+                            child: const Icon(
+                              Icons.delete_outline,
+                              color: Colors.redAccent,
+                            ),
                           ),
-                        ),
-                        child: ListTile(
-                          leading: ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: song.pictureBytes != null
-                                ? Image.memory(
-                                    song.pictureBytes!,
-                                    width: 44,
-                                    height: 44,
-                                    cacheWidth: 132,
-                                    fit: BoxFit.cover,
-                                  )
-                                : Container(
-                                    width: 44,
-                                    height: 44,
-                                    color: Colors.white10,
-                                    child: const Icon(
-                                      Icons.music_note_rounded,
-                                      color: Colors.white38,
+                          child: ListTile(
+                            leading: ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: song.pictureBytes != null
+                                  ? Image.memory(
+                                      song.pictureBytes!,
+                                      width: 44,
+                                      height: 44,
+                                      cacheWidth: 132,
+                                      fit: BoxFit.cover,
+                                    )
+                                  : Container(
+                                      width: 44,
+                                      height: 44,
+                                      color: Colors.white10,
+                                      child: const Icon(
+                                        Icons.music_note_rounded,
+                                        color: Colors.white54,
+                                      ),
+                                    ),
+                            ),
+                            title: Text(
+                              song.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: isCurrent
+                                    ? const Color(0xFFFFC15E)
+                                    : Colors.white,
+                                fontWeight: isCurrent
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                              ),
+                            ),
+                            subtitle: Text(
+                              song.artist ?? 'Unknown Artist',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Color(0xFFBEC3CE),
+                                fontSize: 12,
+                              ),
+                            ),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (isCurrent)
+                                  const Padding(
+                                    padding: EdgeInsets.only(right: 4),
+                                    child: Icon(
+                                      Icons.equalizer_rounded,
+                                      color: Color(0xFFFFC15E),
+                                      size: 20,
                                     ),
                                   ),
-                          ),
-                          title: Text(
-                            song.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: isCurrent ? Colors.white : Colors.white70,
-                              fontWeight:
-                                  isCurrent ? FontWeight.w700 : FontWeight.w500,
-                            ),
-                          ),
-                          subtitle: Text(
-                            song.artist ?? 'Unknown Artist',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white38,
-                              fontSize: 12,
-                            ),
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (isCurrent)
-                                const Padding(
-                                  padding: EdgeInsets.only(right: 8),
-                                  child: Icon(
-                                    Icons.equalizer_rounded,
-                                    color: Colors.white,
-                                    size: 20,
+                                ReorderableDragStartListener(
+                                  index: i,
+                                  child: const SizedBox(
+                                    width: 48,
+                                    height: 48,
+                                    child: Center(
+                                      child: Icon(
+                                        Icons.drag_handle_rounded,
+                                        color: Color(0xFFBEC3CE),
+                                      ),
+                                    ),
                                   ),
                                 ),
-                              ReorderableDragStartListener(
-                                index: i,
-                                child: const Icon(
-                                  Icons.drag_handle_rounded,
-                                  color: Colors.white30,
-                                ),
-                              ),
-                            ],
+                              ],
+                            ),
+                            onTap: () {
+                              audio.jumpToIndex(i);
+                              Navigator.pop(context);
+                            },
                           ),
-                          onTap: () {
-                            audio.jumpToIndex(i);
-                            Navigator.pop(context);
-                          },
                         ),
                       );
                     },

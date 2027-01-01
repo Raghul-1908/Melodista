@@ -250,11 +250,11 @@ class PlayerTitleAndActions extends StatelessWidget {
               );
             },
           ),
-        if (!isLocal)
-          IconButton(
-            icon: const Icon(Icons.playlist_add_rounded, color: Colors.white70),
-            onPressed: onAddToPlaylist,
-          ),
+        IconButton(
+          tooltip: isLocal ? 'Add to Local Playlist' : 'Add to Playlist',
+          icon: const Icon(Icons.playlist_add_rounded, color: Colors.white70),
+          onPressed: onAddToPlaylist,
+        ),
       ],
     );
   }

@@ -14,6 +14,7 @@ import '../services/local_music_service.dart';
 import '../widgets/karaoke_lyrics.dart';
 import '../widgets/queue_sheet.dart';
 import '../widgets/song_tile.dart';
+import 'local_playlists_page.dart';
 import 'player/player_artwork.dart';
 import 'player/player_controls.dart';
 import 'player/player_sheets.dart';
@@ -490,12 +491,16 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin {
 
   Future<void> _showPlaylistSheet() async {
     if (_isLocal) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Server playlists are for streamed tracks'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+      final active = (_metaSong?.sid == _sid ? _metaSong : null) ??
+          (audio.current.value?.sid == _sid ? audio.current.value : null) ??
+          Song(
+            sid: _sid,
+            name: _currentName,
+            artist: _artist,
+            album: _album,
+            pictureBytes: _picture,
+          );
+      await showAddToLocalPlaylistSheet(context, active);
       return;
     }
     setState(() => _loadingPlaylists = true);
