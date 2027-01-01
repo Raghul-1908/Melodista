@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart';
 import 'services/dsp_service.dart';
 import 'services/local_music_service.dart';
+import 'services/queue_manager.dart';
 
 /// Owns queue, unified streaming/local playback, TRUE dual-player equal-power
 /// crossfade, Sleep Timer, and native DSP.
@@ -84,9 +85,7 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
   /// +1 when skipping forward, -1 when skipping backward (for directional artwork transitions)
   final ValueNotifier<int> navDirection = ValueNotifier(1);
 
-  List<Song> _songs = [];
-  List<Song>? _unshuffled;
-  int _index = 0;
+  final _queue = QueueManager();
   int _generation = 0;
   bool _advancing = false;
   bool _crossfadeTriggered = false;
@@ -96,9 +95,9 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
   DateTime? _sleepDeadline;
   AudioServiceRepeatMode repeat = AudioServiceRepeatMode.none;
 
-  List<Song> get songs => List.unmodifiable(_songs);
-  int get index => _index;
-  bool get shuffled => _unshuffled != null;
+  List<Song> get songs => _queue.songs;
+  int get index => _queue.index;
+  bool get shuffled => _queue.shuffled;
 
   MyAudioHandler() {
     speed.value = AppSettings.defaultSpeed;
@@ -159,7 +158,7 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
           d != null &&
           d > Duration(seconds: cf + 2) &&
           repeat != AudioServiceRepeatMode.one &&
-          (_index + 1 < _songs.length || repeat == AudioServiceRepeatMode.all) &&
+          (_queue.peekNextIndex(repeatAll: repeat == AudioServiceRepeatMode.all) >= 0) &&
           d - pos <= Duration(seconds: cf)) {
         final bpActive = dsp.isBitPerfectActive;
         final unityLocked = bpActive &&
@@ -183,64 +182,44 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
     final target = list[clamped];
     final same = current.value?.sid == target.sid &&
         player.processingState != ProcessingState.idle;
-    navDirection.value = clamped >= _index ? 1 : -1;
-    _songs = List.of(list);
-    _index = clamped;
-    _unshuffled = null;
-    queueList.value = List.unmodifiable(_songs);
+    navDirection.value = _queue.replaceQueue(list, clamped);
+    queueList.value = _queue.songs;
     if (same) return;
     await _load();
   }
 
   void playNextInQueue(Song song) {
-    if (_songs.isEmpty) {
+    if (!_queue.playNext(song, activeSid: current.value?.sid)) {
       playQueue([song], 0);
       return;
     }
-    _songs.removeWhere((s) => s.sid == song.sid && s.sid != current.value?.sid);
-    _index = _songs
-        .indexWhere((s) => s.sid == current.value?.sid)
-        .clamp(0, _songs.length - 1);
-    final insertAt = (_index + 1).clamp(0, _songs.length);
-    _songs.insert(insertAt, song);
-    queueList.value = List.unmodifiable(_songs);
+    queueList.value = _queue.songs;
   }
 
   void addToQueue(Song song) {
-    if (_songs.isEmpty) {
+    if (!_queue.add(song)) {
       playQueue([song], 0);
       return;
     }
-    if (_songs.any((s) => s.sid == song.sid)) return;
-    _songs.add(song);
-    queueList.value = List.unmodifiable(_songs);
+    queueList.value = _queue.songs;
   }
 
   void removeFromQueue(int idx) {
-    if (idx < 0 || idx >= _songs.length || _songs.length <= 1) return;
-    if (idx == _index) return;
-    _songs.removeAt(idx);
-    if (idx < _index) _index--;
-    queueList.value = List.unmodifiable(_songs);
+    if (!_queue.removeAt(idx)) return;
+    queueList.value = _queue.songs;
   }
 
   void reorderQueue(int oldIndex, int newIndex) {
-    if (oldIndex < 0 || oldIndex >= _songs.length) return;
-    if (newIndex < 0 || newIndex >= _songs.length) return;
-    final activeSid = current.value?.sid;
-    final item = _songs.removeAt(oldIndex);
-    _songs.insert(newIndex, item);
-    if (activeSid != null) {
-      final found = _songs.indexWhere((s) => s.sid == activeSid);
-      if (found >= 0) _index = found;
+    if (!_queue.reorder(oldIndex, newIndex, activeSid: current.value?.sid)) {
+      return;
     }
-    queueList.value = List.unmodifiable(_songs);
+    queueList.value = _queue.songs;
   }
 
   Future<void> jumpToIndex(int i) async {
-    if (i < 0 || i >= _songs.length) return;
-    navDirection.value = i >= _index ? 1 : -1;
-    _index = i;
+    final dir = _queue.jumpTo(i);
+    if (dir == null) return;
+    navDirection.value = dir;
     await _load();
   }
 
@@ -277,7 +256,7 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   Future<void> retry() async {
-    if (_songs.isNotEmpty) await _load();
+    if (_queue.isNotEmpty) await _load();
   }
 
   String _describe(Object e) {
@@ -330,7 +309,7 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
 
   void _emitSongMeta(Song song) {
     current.value = song;
-    queueList.value = List.unmodifiable(_songs);
+    queueList.value = _queue.songs;
     mediaItem.add(
       MediaItem(
         id: song.sid,
@@ -351,11 +330,9 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
     if (song.sampleRate == null) {
       LocalMusicService.loadTechInfo(song).then((enriched) {
         if (generation != _generation) return;
-        if (songIdx < _songs.length && _songs[songIdx].sid == song.sid) {
-          _songs[songIdx] = enriched;
-          if (current.value?.sid == song.sid) {
-            current.value = enriched;
-          }
+        _queue.replaceSongAt(songIdx, enriched);
+        if (current.value?.sid == song.sid) {
+          current.value = enriched;
         }
       });
     }
@@ -365,8 +342,8 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
     _fadeTimer?.cancel();
     _crossfadeTriggered = false;
     final generation = ++_generation;
-    final songIdx = _index;
-    final song = _songs[songIdx];
+    final songIdx = _queue.index;
+    final song = _queue.songs[songIdx];
     error.value = null;
 
     // Immediately stop any lingering crossfade tail on the standby player
@@ -457,15 +434,14 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
 
   /// True overlapping equal-power dual-player crossfade!
   Future<void> _performCrossfade(int seconds) async {
-    if (_songs.isEmpty) return;
-    final nextIdx = _index + 1 < _songs.length
-        ? _index + 1
-        : (repeat == AudioServiceRepeatMode.all ? 0 : -1);
+    if (_queue.isEmpty) return;
+    final nextIdx =
+        _queue.peekNextIndex(repeatAll: repeat == AudioServiceRepeatMode.all);
     if (nextIdx < 0) return;
 
     final outgoing = player;
     final incoming = _standby;
-    final nextSong = _songs[nextIdx];
+    final nextSong = _queue.songs[nextIdx];
     final generation = ++_generation;
 
     try {
@@ -480,9 +456,8 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
       await incoming.setSpeed(speed.value);
       unawaited(incoming.play());
 
-      // Swap active player immediately so UI & controls track the incoming song
       _usingA = !_usingA;
-      _index = nextIdx;
+      _queue.jumpTo(nextIdx);
       _crossfadeTriggered = false;
       navDirection.value = 1;
       _bindActiveStreams();
@@ -538,15 +513,14 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   Future<void> _advance({bool auto = false}) async {
-    if (_advancing || _songs.isEmpty) return;
+    if (_advancing || _queue.isEmpty) return;
     _advancing = true;
     try {
       navDirection.value = 1;
-      if (_index + 1 < _songs.length) {
-        _index++;
-      } else if (!auto || repeat == AudioServiceRepeatMode.all) {
-        _index = 0;
-      } else {
+      if (!_queue.advance(
+        auto: auto,
+        repeatAll: repeat == AudioServiceRepeatMode.all,
+      )) {
         await player.pause();
         await player.seek(Duration.zero);
         return;
@@ -574,7 +548,7 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
         updatePosition: p.position,
         bufferedPosition: p.bufferedPosition,
         speed: p.speed,
-        queueIndex: _index,
+        queueIndex: _queue.index,
         repeatMode: repeat,
         shuffleMode: shuffled
             ? AudioServiceShuffleMode.all
@@ -599,13 +573,13 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> skipToPrevious() async {
-    if (_songs.isEmpty) return;
+    if (_queue.isEmpty) return;
     final thresh = AppSettings.skipPrevThresholdSec;
     if (thresh > 0 && player.position.inSeconds > thresh) {
       return player.seek(Duration.zero);
     }
     navDirection.value = -1;
-    _index = (_index - 1 + _songs.length) % _songs.length;
+    _queue.previous();
     unawaited(_load());
   }
 
@@ -624,21 +598,8 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> setShuffleMode(AudioServiceShuffleMode shuffleMode) async {
     final on = shuffleMode != AudioServiceShuffleMode.none;
-    if (_songs.isEmpty || on == shuffled) return;
-    final playingSong = _songs[_index];
-    if (on) {
-      _unshuffled = List.of(_songs);
-      final rest = List.of(_songs)..removeAt(_index);
-      _songs = [playingSong, ...rest..shuffle()];
-      _index = 0;
-    } else {
-      _songs = _unshuffled!;
-      _unshuffled = null;
-      _index = _songs
-          .indexWhere((s) => s.sid == playingSong.sid)
-          .clamp(0, _songs.length - 1);
-    }
-    queueList.value = List.unmodifiable(_songs);
+    if (!_queue.setShuffle(on)) return;
+    queueList.value = _queue.songs;
     _publish();
   }
 
@@ -654,7 +615,7 @@ class MyAudioHandler extends BaseAudioHandler with SeekHandler {
     setSleepTimer(null);
     await Future.wait([_playerA.stop(), _playerB.stop()]);
     current.value = null;
-    _songs = [];
+    _queue.clear();
     queueList.value = const [];
     mediaItem.add(null);
     playbackState.add(
