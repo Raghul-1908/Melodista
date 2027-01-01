@@ -3,12 +3,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../api.dart';
+import '../equalizer_sheet.dart';
 import '../main.dart';
 import '../services/local_music_service.dart';
 import '../widgets/cover_art.dart';
 import '../widgets/mini_player.dart';
+import '../widgets/queued_art_backdrop.dart';
 import '../widgets/song_tile.dart';
+import 'local_playlists_page.dart';
 import 'player_page.dart';
+import 'settings_page.dart';
+
+const _kAccent = Color(0xFFFFC15E);
+const _kMutedText = Color(0xFFBEC3CE);
 
 class LibraryHubPage extends StatefulWidget {
   final bool initialLocalMode;
@@ -117,47 +124,44 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
   @override
   Widget build(BuildContext context) {
     final tabLabels = _localMode
-        ? const [(0, 'Albums'), (1, 'Artists'), (2, 'Folders'), (3, 'All Songs')]
-        : const [(0, 'Albums'), (1, 'Artists'), (2, 'Playlists'), (3, 'Favorites')];
+        ? const [
+            (0, 'Albums'),
+            (1, 'Artists'),
+            (2, 'Playlists'),
+            (3, 'Folders'),
+            (4, 'All Songs'),
+          ]
+        : const [
+            (0, 'Albums'),
+            (1, 'Artists'),
+            (2, 'Playlists'),
+            (3, 'Favorites'),
+          ];
 
     return SafeArea(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            padding: const EdgeInsets.fromLTRB(16, 10, 8, 8),
             child: Row(
               children: [
                 const Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'COLLECTION',
-                        style: TextStyle(
-                          color: Colors.white54,
-                          fontSize: 11,
-                          letterSpacing: 2.2,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      SizedBox(height: 2),
-                      Text(
-                        'Music Library',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ],
+                  child: Text(
+                    'Library',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.4,
+                    ),
                   ),
                 ),
-                // Online / Local Poweramp-style source switcher
+                // Online / Local source switcher
                 Container(
                   padding: const EdgeInsets.all(3),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF121218),
+                    color: Colors.white.withValues(alpha: 0.08),
                     borderRadius: BorderRadius.circular(18),
                     border: Border.all(color: Colors.white12),
                   ),
@@ -178,12 +182,12 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
                             duration: const Duration(milliseconds: 220),
                             curve: Curves.easeOutCubic,
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 11,
-                              vertical: 6,
+                              horizontal: 10,
+                              vertical: 5,
                             ),
                             decoration: BoxDecoration(
                               color: _localMode == isLocal
-                                  ? Colors.white
+                                  ? _kAccent
                                   : Colors.transparent,
                               borderRadius: BorderRadius.circular(14),
                             ),
@@ -191,10 +195,10 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
                               children: [
                                 Icon(
                                   icon,
-                                  size: 14,
+                                  size: 13,
                                   color: _localMode == isLocal
                                       ? Colors.black
-                                      : Colors.white60,
+                                      : Colors.white70,
                                 ),
                                 const SizedBox(width: 4),
                                 Text(
@@ -202,7 +206,7 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
                                   style: TextStyle(
                                     color: _localMode == isLocal
                                         ? Colors.black
-                                        : Colors.white70,
+                                        : Colors.white,
                                     fontWeight: FontWeight.w700,
                                     fontSize: 12,
                                   ),
@@ -212,6 +216,34 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
                           ),
                         ),
                     ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Equalizer / DSP',
+                  icon: const Icon(
+                    Icons.graphic_eq_rounded,
+                    color: Colors.white70,
+                    size: 21,
+                  ),
+                  onPressed: () => showModalBottomSheet<void>(
+                    context: context,
+                    isScrollControlled: true,
+                    backgroundColor: Colors.transparent,
+                    builder: (_) => const EqualizerSheet(),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Settings',
+                  icon: const Icon(
+                    Icons.settings_outlined,
+                    color: Colors.white70,
+                    size: 21,
+                  ),
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => const SettingsPage(),
+                    ),
                   ),
                 ),
               ],
@@ -229,15 +261,17 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
                     child: ChoiceChip(
                       label: Text(label),
                       selected: _tab == idx,
-                      selectedColor: Colors.white,
-                      backgroundColor: const Color(0xFF101014),
+                      selectedColor: _kAccent,
+                      backgroundColor: Colors.white.withValues(alpha: 0.07),
                       labelStyle: TextStyle(
-                        color: _tab == idx ? Colors.black : Colors.white70,
-                        fontWeight: FontWeight.w600,
+                        color: _tab == idx ? Colors.black : Colors.white,
+                        fontWeight: FontWeight.w700,
                         fontSize: 12.5,
                       ),
                       side: BorderSide(
-                        color: Colors.white.withValues(alpha: 0.08),
+                        color: _tab == idx
+                            ? _kAccent
+                            : Colors.white.withValues(alpha: 0.08),
                       ),
                       onSelected: (_) => setState(() => _tab = idx),
                     ),
@@ -245,15 +279,18 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
               ],
             ),
           ),
-          if (_localMode)
+          if (_localMode && _tab != 2)
             ValueListenableBuilder<List<Song>>(
               valueListenable: LocalMusicService.deviceSongs,
               builder: (_, _, _) => ValueListenableBuilder<String>(
                 valueListenable: LocalMusicService.selectedFormat,
                 builder: (_, activeFmt, _) {
                   final pool = LocalMusicService.folderFilteredDeviceSongs;
+                  final unique = pool
+                      .map(LocalMusicService.normalizedFormat)
+                      .toSet();
+                  if (unique.length <= 1) return const SizedBox.shrink();
                   final fmts = LocalMusicService.availableFormatsFor(pool);
-                  if (fmts.length <= 1) return const SizedBox.shrink();
                   return Padding(
                     padding: const EdgeInsets.only(top: 6),
                     child: SizedBox(
@@ -268,19 +305,20 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
                               child: ChoiceChip(
                                 label: Text(fmt),
                                 selected: activeFmt == fmt,
-                                selectedColor: Colors.amberAccent,
-                                backgroundColor: const Color(0xFF0E0E13),
+                                selectedColor: _kAccent,
+                                backgroundColor:
+                                    Colors.white.withValues(alpha: 0.07),
                                 labelStyle: TextStyle(
                                   color: activeFmt == fmt
                                       ? Colors.black
-                                      : Colors.white70,
+                                      : Colors.white,
                                   fontWeight: FontWeight.w700,
                                   fontSize: 11,
                                 ),
                                 side: BorderSide(
                                   color: activeFmt == fmt
-                                      ? Colors.amberAccent
-                                      : Colors.white10,
+                                      ? _kAccent
+                                      : Colors.white.withValues(alpha: 0.08),
                                 ),
                                 onSelected: (_) =>
                                     LocalMusicService.setSelectedFormat(fmt),
@@ -335,6 +373,9 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
   }
 
   Widget _buildLocalCollection() {
+    if (_tab == 2) {
+      return const LocalPlaylistsSection();
+    }
     return ValueListenableBuilder<List<Song>>(
       valueListenable: LocalMusicService.deviceSongs,
       builder: (_, _, _) => ValueListenableBuilder<List<Song>>(
@@ -373,7 +414,7 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
                   const Text(
                     'Scan device storage to browse Local Albums, Artists, Folders, and Tracks offline.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.white54, fontSize: 13),
+                    style: TextStyle(color: _kMutedText, fontSize: 13),
                   ),
                   const SizedBox(height: 18),
                   Center(
@@ -399,7 +440,8 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
             return switch (_tab) {
               0 => _buildLocalAlbumsGrid(songs),
               1 => _buildLocalArtistsList(songs),
-              2 => _buildLocalFoldersList(songs),
+              2 => const LocalPlaylistsSection(),
+              3 => _buildLocalFoldersList(songs),
               _ => _buildLocalAllSongsList(songs),
             };
           },
@@ -503,7 +545,7 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                            color: Colors.white54,
+                            color: _kMutedText,
                             fontSize: 11.5,
                           ),
                         ),
@@ -575,10 +617,10 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
             ),
             subtitle: Text(
               '$albumCount ${albumCount == 1 ? 'album' : 'albums'} • ${tracks.length} ${tracks.length == 1 ? 'track' : 'tracks'}',
-              style: const TextStyle(color: Colors.white54, fontSize: 12),
+              style: const TextStyle(color: _kMutedText, fontSize: 12),
             ),
             trailing:
-                const Icon(Icons.chevron_right_rounded, color: Colors.white38),
+                const Icon(Icons.chevron_right_rounded, color: Colors.white60),
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute<void>(
@@ -639,10 +681,10 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
             ),
             subtitle: Text(
               '${tracks.length} ${tracks.length == 1 ? 'track' : 'tracks'} • ${LocalMusicService.normalizedFormat(tracks.first)}',
-              style: const TextStyle(color: Colors.white54, fontSize: 12),
+              style: const TextStyle(color: _kMutedText, fontSize: 12),
             ),
             trailing:
-                const Icon(Icons.chevron_right_rounded, color: Colors.white38),
+                const Icon(Icons.chevron_right_rounded, color: Colors.white60),
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute<void>(
@@ -660,15 +702,22 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
   }
 
   Widget _buildLocalAllSongsList(List<Song> songs) {
+    final mixed =
+        songs.map(LocalMusicService.normalizedFormat).toSet().length > 1;
     return ListView.builder(
       scrollCacheExtent: const ScrollCacheExtent.pixels(560),
       addAutomaticKeepAlives: false,
       physics: const AlwaysScrollableScrollPhysics(
         parent: BouncingScrollPhysics(),
       ),
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 100),
       itemCount: songs.length,
-      itemBuilder: (context, i) => SongTile(song: songs[i], queue: songs, index: i),
+      itemBuilder: (context, i) => SongTile(
+        song: songs[i],
+        queue: songs,
+        index: i,
+        showFormatBadge: mixed,
+      ),
     );
   }
 
@@ -680,7 +729,7 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
       return const Center(
         child: Text(
           'Connect to server to browse albums',
-          style: TextStyle(color: Colors.white54),
+          style: TextStyle(color: _kMutedText),
         ),
       );
     }
@@ -758,7 +807,7 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                            color: Colors.white54,
+                            color: _kMutedText,
                             fontSize: 11.5,
                           ),
                         ),
@@ -822,10 +871,10 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
             ),
             subtitle: Text(
               '${artist.albumCount} ${artist.albumCount == 1 ? 'album' : 'albums'} • ${artist.songCount} ${artist.songCount == 1 ? 'song' : 'songs'}',
-              style: const TextStyle(color: Colors.white54, fontSize: 12),
+              style: const TextStyle(color: _kMutedText, fontSize: 12),
             ),
             trailing:
-                const Icon(Icons.chevron_right_rounded, color: Colors.white38),
+                const Icon(Icons.chevron_right_rounded, color: Colors.white60),
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute<void>(
@@ -846,7 +895,7 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
       return const Center(
         child: Text(
           'No playlists yet',
-          style: TextStyle(color: Colors.white54, fontSize: 16),
+          style: TextStyle(color: _kMutedText, fontSize: 16),
         ),
       );
     }
@@ -885,10 +934,10 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
             ),
             subtitle: const Text(
               'Playlist',
-              style: TextStyle(color: Colors.white54, fontSize: 12),
+              style: TextStyle(color: _kMutedText, fontSize: 12),
             ),
             trailing:
-                const Icon(Icons.chevron_right_rounded, color: Colors.white38),
+                const Icon(Icons.chevron_right_rounded, color: Colors.white60),
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute<void>(
@@ -909,7 +958,7 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
           return const Center(
             child: Text(
               'Tap the heart icon while playing to save favorites',
-              style: TextStyle(color: Colors.white54),
+              style: TextStyle(color: _kMutedText),
             ),
           );
         }
@@ -926,7 +975,7 @@ class _LibraryHubPageState extends State<LibraryHubPage> {
           return const Center(
             child: Text(
               'Play your liked tracks to populate cache',
-              style: TextStyle(color: Colors.white54),
+              style: TextStyle(color: _kMutedText),
             ),
           );
         }
@@ -1001,9 +1050,14 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(title: Text(widget.album.name)),
+    return QueuedArtScaffold(
+      fallbackSong: _songs.isNotEmpty ? _songs.first : null,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        title: Text(widget.album.name),
+      ),
       bottomNavigationBar: ValueListenableBuilder<Song?>(
         valueListenable: audio.current,
         builder: (_, s, _) =>
@@ -1051,7 +1105,7 @@ class _AlbumDetailPageState extends State<AlbumDetailPage> {
                               '${_songs.length} ${_songs.length == 1 ? 'track' : 'tracks'}',
                             ].join(' • '),
                             style: const TextStyle(
-                              color: Colors.white38,
+                              color: _kMutedText,
                               fontSize: 12,
                             ),
                           ),
@@ -1155,9 +1209,14 @@ class _ArtistDetailPageState extends State<ArtistDetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(title: Text(widget.artist.name)),
+    return QueuedArtScaffold(
+      fallbackSong: _songs.isNotEmpty ? _songs.first : null,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        title: Text(widget.artist.name),
+      ),
       bottomNavigationBar: ValueListenableBuilder<Song?>(
         valueListenable: audio.current,
         builder: (_, s, _) =>
@@ -1217,9 +1276,14 @@ class LocalAlbumDetailPage extends StatelessWidget {
     final fmt = tracks.isEmpty
         ? 'AUDIO'
         : LocalMusicService.normalizedFormat(tracks.first);
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(title: Text(albumName)),
+    return QueuedArtScaffold(
+      fallbackSong: tracks.isNotEmpty ? tracks.first : null,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        title: Text(albumName),
+      ),
       bottomNavigationBar: ValueListenableBuilder<Song?>(
         valueListenable: audio.current,
         builder: (_, s, _) =>
@@ -1260,7 +1324,7 @@ class LocalAlbumDetailPage extends StatelessWidget {
                     Text(
                       '$fmt • ${tracks.length} local ${tracks.length == 1 ? 'track' : 'tracks'}',
                       style: const TextStyle(
-                        color: Colors.white38,
+                        color: _kMutedText,
                         fontSize: 12,
                       ),
                     ),

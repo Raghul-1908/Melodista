@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart';
 import 'audio_handler.dart';
@@ -15,6 +16,7 @@ import 'server_settings.dart';
 import 'services/local_music_service.dart';
 import 'widgets/cover_art.dart';
 import 'widgets/mini_player.dart';
+import 'widgets/queued_art_backdrop.dart';
 import 'widgets/song_tile.dart';
 
 Route<T> _fadeSlideRoute<T>(Widget page) {
@@ -482,6 +484,9 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
+const _kAccent = Color(0xFFFFC15E);
+const _kMutedText = Color(0xFFBEC3CE);
+
 class _HomePageState extends State<HomePage> {
   late int index = widget.user.offlineOnly ? 2 : 0;
   late final PageController _pageCtrl = PageController(initialPage: index);
@@ -516,124 +521,151 @@ class _HomePageState extends State<HomePage> {
       LibraryHubPage(initialLocalMode: widget.user.offlineOnly),
     ];
 
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        toolbarHeight: isLandscape ? 46 : kToolbarHeight,
-        title: const Text("MELODISTA"),
-        actions: [
-          IconButton(
-            tooltip: 'Equalizer / DSP',
-            icon: const Icon(Icons.graphic_eq_rounded, color: Colors.white70),
-            onPressed: () => showModalBottomSheet<void>(
-              context: context,
-              isScrollControlled: true,
-              backgroundColor: Colors.transparent,
-              builder: (_) => const EqualizerSheet(),
-            ),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Stack(
+      fit: StackFit.expand,
+      children: [
+        const QueuedArtBackdrop(),
+        Scaffold(
+          backgroundColor: Colors.transparent,
+          appBar: index == 0
+              ? AppBar(
+                  backgroundColor: Colors.transparent,
+                  elevation: 0,
+                  scrolledUnderElevation: 0,
+                  toolbarHeight: isLandscape ? 46 : kToolbarHeight,
+                  title: const Text("MELODISTA"),
+                  actions: [
+                    IconButton(
+                      tooltip: 'Equalizer / DSP',
+                      icon: const Icon(
+                        Icons.graphic_eq_rounded,
+                        color: Colors.white,
+                      ),
+                      onPressed: () => showModalBottomSheet<void>(
+                        context: context,
+                        isScrollControlled: true,
+                        backgroundColor: Colors.transparent,
+                        builder: (_) => const EqualizerSheet(),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Settings',
+                      icon: const Icon(
+                        Icons.settings_outlined,
+                        color: Colors.white,
+                      ),
+                      onPressed: () => Navigator.push(
+                        context,
+                        _fadeSlideRoute(const SettingsPage()),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                )
+              : null,
+          body: PageView(
+            controller: _pageCtrl,
+            physics: const BouncingScrollPhysics(),
+            onPageChanged: (i) {
+              FocusManager.instance.primaryFocus?.unfocus();
+              setState(() => index = i);
+            },
+            children: pages,
           ),
-          IconButton(
-            tooltip: 'Settings',
-            icon: const Icon(Icons.settings_outlined, color: Colors.white70),
-            onPressed: () => Navigator.push(
-              context,
-              _fadeSlideRoute(const SettingsPage()),
-            ),
-          ),
-          const SizedBox(width: 4),
-        ],
-      ),
-      body: PageView(
-        controller: _pageCtrl,
-        physics: const BouncingScrollPhysics(),
-        onPageChanged: (i) {
-          FocusManager.instance.primaryFocus?.unfocus();
-          setState(() => index = i);
-        },
-        children: pages,
-      ),
-      bottomNavigationBar: ValueListenableBuilder<Song?>(
-        valueListenable: audio.current,
-        builder: (context, currentSong, _) {
-          return ColoredBox(
-            color: Colors.black,
-            child: SizedBox(
-              width: double.infinity,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (currentSong != null) MiniPlayer(song: currentSong),
-                  Container(
-                    width: double.infinity,
-                    decoration: BoxDecoration(
-                      color: Colors.black,
-                      border: Border(
-                        top: BorderSide(
-                          color: Colors.white.withValues(alpha: 0.07),
+          bottomNavigationBar: ValueListenableBuilder<Song?>(
+            valueListenable: audio.current,
+            builder: (context, currentSong, _) {
+              return ColoredBox(
+                color: Colors.black.withValues(alpha: 0.34),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (currentSong != null) MiniPlayer(song: currentSong),
+                      Container(
+                        width: double.infinity,
+                        decoration: BoxDecoration(
+                          border: Border(
+                            top: BorderSide(
+                              color: Colors.white.withValues(alpha: 0.08),
+                            ),
+                          ),
+                        ),
+                        child: Theme(
+                          data: Theme.of(context).copyWith(
+                            splashColor: Colors.transparent,
+                            highlightColor: Colors.transparent,
+                          ),
+                          child: NavigationBar(
+                            backgroundColor: Colors.transparent,
+                            indicatorColor: _kAccent.withValues(alpha: 0.20),
+                            height: isLandscape ? 54 : 68,
+                            labelBehavior: isLandscape
+                                ? NavigationDestinationLabelBehavior
+                                    .onlyShowSelected
+                                : NavigationDestinationLabelBehavior.alwaysShow,
+                            selectedIndex: index,
+                            onDestinationSelected: _switchTab,
+                            destinations: const [
+                              NavigationDestination(
+                                icon: Icon(
+                                  Icons.home_outlined,
+                                  color: Colors.white70,
+                                ),
+                                selectedIcon: Icon(
+                                  Icons.home_rounded,
+                                  color: _kAccent,
+                                ),
+                                label: "Home",
+                              ),
+                              NavigationDestination(
+                                icon: Icon(
+                                  Icons.explore_outlined,
+                                  color: Colors.white70,
+                                ),
+                                selectedIcon: Icon(
+                                  Icons.explore_rounded,
+                                  color: _kAccent,
+                                ),
+                                label: "Explore",
+                              ),
+                              NavigationDestination(
+                                icon: Icon(
+                                  Icons.smartphone_outlined,
+                                  color: Colors.white70,
+                                ),
+                                selectedIcon: Icon(
+                                  Icons.smartphone_rounded,
+                                  color: _kAccent,
+                                ),
+                                label: "Local",
+                              ),
+                              NavigationDestination(
+                                icon: Icon(
+                                  Icons.library_music_outlined,
+                                  color: Colors.white70,
+                                ),
+                                selectedIcon: Icon(
+                                  Icons.library_music_rounded,
+                                  color: _kAccent,
+                                ),
+                                label: "Library",
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                    child: Theme(
-                      data: Theme.of(context).copyWith(
-                        splashColor: Colors.transparent,
-                        highlightColor: Colors.transparent,
-                      ),
-                      child: NavigationBar(
-                        backgroundColor: Colors.black,
-                        indicatorColor: Colors.white.withValues(alpha: 0.11),
-                        height: isLandscape ? 54 : 68,
-                        labelBehavior: isLandscape
-                            ? NavigationDestinationLabelBehavior.onlyShowSelected
-                            : NavigationDestinationLabelBehavior.alwaysShow,
-                        selectedIndex: index,
-                        onDestinationSelected: _switchTab,
-                        destinations: const [
-                          NavigationDestination(
-                            icon: Icon(Icons.home_outlined, color: Colors.white54),
-                            selectedIcon:
-                                Icon(Icons.home_rounded, color: Colors.white),
-                            label: "Home",
-                          ),
-                          NavigationDestination(
-                            icon: Icon(
-                              Icons.explore_outlined,
-                              color: Colors.white54,
-                            ),
-                            selectedIcon:
-                                Icon(Icons.explore_rounded, color: Colors.white),
-                            label: "Explore",
-                          ),
-                          NavigationDestination(
-                            icon: Icon(
-                              Icons.smartphone_outlined,
-                              color: Colors.white54,
-                            ),
-                            selectedIcon: Icon(
-                              Icons.smartphone_rounded,
-                              color: Colors.white,
-                            ),
-                            label: "Local",
-                          ),
-                          NavigationDestination(
-                            icon: Icon(
-                              Icons.library_music_outlined,
-                              color: Colors.white54,
-                            ),
-                            selectedIcon: Icon(
-                              Icons.library_music_rounded,
-                              color: Colors.white,
-                            ),
-                            label: "Library",
-                          ),
-                        ],
-                      ),
-                    ),
+                    ],
                   ),
-                ],
-              ),
-            ),
-          );
-        },
+                ),
+              );
+            },
+          ),
+        ),
+      ],
       ),
     );
   }
@@ -722,7 +754,7 @@ class _HomeTabState extends State<_HomeTab> {
             Text(
               label,
               style: const TextStyle(
-                color: Colors.white60,
+                color: Colors.white70,
                 fontSize: 11,
                 letterSpacing: 2.3,
                 fontWeight: FontWeight.w700,
@@ -734,20 +766,51 @@ class _HomeTabState extends State<_HomeTab> {
         ),
       );
 
+  void _shuffleAll(BuildContext context) {
+    final pool = <Song>[
+      if (_topSongs.isNotEmpty) ..._topSongs,
+      ...LocalMusicService.deviceSongs.value,
+      ...LocalMusicService.downloadedSongs.value,
+    ];
+    final seen = <String>{};
+    final unique = <Song>[];
+    for (final s in pool) {
+      if (seen.add(s.sid)) unique.add(s);
+    }
+    if (unique.isEmpty) {
+      widget.onOpenLocal();
+      return;
+    }
+    unique.shuffle();
+    Navigator.push(
+      context,
+      powerampPlayerRoute(
+        PlayerPage(
+          sid: unique.first.sid,
+          name: unique.first.name,
+          pictureBytes: unique.first.pictureBytes,
+          queue: unique,
+          queueIndex: 0,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final firstName = widget.user.name.split(' ').first;
     return RefreshIndicator(
       onRefresh: _refreshAll,
-      color: Colors.white,
+      color: _kAccent,
       backgroundColor: const Color(0xFF101014),
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(
           parent: BouncingScrollPhysics(),
         ),
         child: SafeArea(
+          top: false,
           child: Padding(
-            padding: const EdgeInsets.only(top: 12, bottom: 96),
+            padding: const EdgeInsets.only(top: 10, bottom: 96),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -768,37 +831,176 @@ class _HomeTabState extends State<_HomeTab> {
                           ),
                         ),
                       ),
-                      ActionChip(
-                        avatar: const Icon(
-                          Icons.smartphone_rounded,
-                          size: 16,
-                          color: Colors.white70,
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: _kAccent,
+                          foregroundColor: Colors.black,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                          minimumSize: const Size(0, 36),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(18),
+                          ),
                         ),
+                        onPressed: () => _shuffleAll(context),
+                        icon: const Icon(Icons.shuffle_rounded, size: 17),
                         label: const Text(
-                          'Local Music',
-                          style: TextStyle(color: Colors.white, fontSize: 12),
+                          'Shuffle all',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12.5,
+                          ),
                         ),
-                        backgroundColor: const Color(0xFF0E0E13),
-                        side: BorderSide(
-                          color: Colors.white.withValues(alpha: 0.1),
-                        ),
-                        onPressed: widget.onOpenLocal,
                       ),
                     ],
                   ),
                 ),
                 const SizedBox(height: 22),
                 _buildRecentlyPlayed(),
-                _sectionLabel("YOUR PLAYLISTS"),
-                const SizedBox(height: 12),
-                _buildPlaylistsRow(),
-                const SizedBox(height: 30),
-                _sectionLabel("MOST PLAYED"),
-                const SizedBox(height: 12),
-                _buildTopSongs(),
+                _buildRecentlyAddedAlbums(),
+                if (_loadingPlaylists || _playlists.isNotEmpty) ...[
+                  _sectionLabel("YOUR PLAYLISTS"),
+                  const SizedBox(height: 12),
+                  _buildPlaylistsRow(),
+                  const SizedBox(height: 28),
+                ],
+                if (_loadingTopSongs || _topSongs.isNotEmpty) ...[
+                  _sectionLabel("MOST PLAYED"),
+                  const SizedBox(height: 12),
+                  _buildTopSongs(),
+                ],
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRecentlyAddedAlbums() {
+    return ValueListenableBuilder<List<Song>>(
+      valueListenable: LocalMusicService.deviceSongs,
+      builder: (context, _, _) => ValueListenableBuilder<Set<String>>(
+        valueListenable: LocalMusicService.selectedFolders,
+        builder: (context, _, _) => ValueListenableBuilder<List<Song>>(
+          valueListenable: LocalMusicService.downloadedSongs,
+          builder: (context, downloads, _) {
+            final filteredLocal = LocalMusicService.folderFilteredDeviceSongs;
+            final all = [...downloads, ...filteredLocal];
+            if (all.isEmpty) return const SizedBox.shrink();
+
+          final byAlbum = <String, ({int latestId, List<Song> tracks})>{};
+          for (final s in all) {
+            final album = (s.album ?? '').trim().isNotEmpty
+                ? s.album!.trim()
+                : (s.folder ?? 'Unknown Album');
+            final numericId =
+                int.tryParse(s.sid.replaceFirst('local_', '')) ?? 0;
+            final prev = byAlbum[album];
+            if (prev == null) {
+              byAlbum[album] = (latestId: numericId, tracks: [s]);
+            } else {
+              prev.tracks.add(s);
+              if (numericId > prev.latestId) {
+                byAlbum[album] = (latestId: numericId, tracks: prev.tracks);
+              }
+            }
+          }
+          final sorted = byAlbum.entries.toList()
+            ..sort((a, b) => b.value.latestId.compareTo(a.value.latestId));
+          final recentAlbums = sorted.take(12).toList();
+          if (recentAlbums.isEmpty) return const SizedBox.shrink();
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _sectionLabel("RECENTLY ADDED ALBUMS"),
+              const SizedBox(height: 12),
+              SizedBox(
+                height: 164,
+                child: ListView.builder(
+                  scrollCacheExtent: const ScrollCacheExtent.pixels(560),
+                  addAutomaticKeepAlives: false,
+                  scrollDirection: Axis.horizontal,
+                  physics: const BouncingScrollPhysics(),
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  itemCount: recentAlbums.length,
+                  itemBuilder: (context, i) {
+                    final entry = recentAlbums[i];
+                    final name = entry.key;
+                    final tracks = entry.value.tracks
+                      ..sort(
+                        (a, b) => (a.trackNumber ?? 9999)
+                            .compareTo(b.trackNumber ?? 9999),
+                      );
+                    final cover = tracks.firstWhere(
+                      (t) =>
+                          t.pictureBytes != null ||
+                          (t.localUri != null &&
+                              LocalMusicService.getCachedArt(t.localUri!) !=
+                                  null),
+                      orElse: () => tracks.first,
+                    );
+                    final artist = tracks.first.artist ?? 'Local Artist';
+                    return GestureDetector(
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => LocalAlbumDetailPage(
+                            albumName: name,
+                            artistName: artist,
+                            tracks: tracks,
+                          ),
+                        ),
+                      ),
+                      child: Container(
+                        width: 118,
+                        margin: EdgeInsets.only(
+                          right: i < recentAlbums.length - 1 ? 12 : 0,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            CoverArt(
+                              bytes: cover.pictureBytes,
+                              localUri: cover.localUri,
+                              size: 118,
+                              radius: 14,
+                              fallbackIcon: Icons.album_rounded,
+                            ),
+                            const SizedBox(height: 7),
+                            Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                            Text(
+                              artist,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: _kMutedText,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 24),
+            ],
+          );
+          },
         ),
       ),
     );
@@ -863,7 +1065,7 @@ class _HomeTabState extends State<_HomeTab> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
-                              color: Colors.white38,
+                              color: _kMutedText,
                               fontSize: 11,
                             ),
                           ),
@@ -1152,23 +1354,46 @@ class _SearchPageState extends State<SearchPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'DISCOVER',
-                      style: TextStyle(
-                        color: Colors.white54,
-                        fontSize: 11,
-                        letterSpacing: 2.2,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    const Text(
-                      'Explore & Search',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                      ),
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Explore',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 26,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.4,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Equalizer / DSP',
+                          icon: const Icon(
+                            Icons.graphic_eq_rounded,
+                            color: Colors.white70,
+                            size: 21,
+                          ),
+                          onPressed: () => showModalBottomSheet<void>(
+                            context: context,
+                            isScrollControlled: true,
+                            backgroundColor: Colors.transparent,
+                            builder: (_) => const EqualizerSheet(),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Settings',
+                          icon: const Icon(
+                            Icons.settings_outlined,
+                            color: Colors.white70,
+                            size: 21,
+                          ),
+                          onPressed: () => Navigator.push(
+                            context,
+                            _fadeSlideRoute(const SettingsPage()),
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 12),
                     TextField(
@@ -1217,17 +1442,20 @@ class _SearchPageState extends State<SearchPage> {
                               child: ChoiceChip(
                                 label: Text(label),
                                 selected: _selectedFormat == fmt,
-                                selectedColor: Colors.white,
-                                backgroundColor: const Color(0xFF0F0F14),
+                                selectedColor: _kAccent,
+                                backgroundColor:
+                                    Colors.white.withValues(alpha: 0.07),
                                 labelStyle: TextStyle(
                                   color: _selectedFormat == fmt
                                       ? Colors.black
-                                      : Colors.white70,
+                                      : Colors.white,
                                   fontWeight: FontWeight.w700,
                                   fontSize: 12,
                                 ),
                                 side: BorderSide(
-                                  color: Colors.white.withValues(alpha: 0.08),
+                                  color: _selectedFormat == fmt
+                                      ? _kAccent
+                                      : Colors.white.withValues(alpha: 0.08),
                                 ),
                                 onSelected: (_) {
                                   _focusNode.unfocus();
@@ -1308,7 +1536,7 @@ class _SearchPageState extends State<SearchPage> {
                                   Text(
                                     '${a.songCount} ${a.songCount == 1 ? 'track' : 'tracks'}',
                                     style: const TextStyle(
-                                      color: Colors.white38,
+                                      color: _kMutedText,
                                       fontSize: 11,
                                     ),
                                   ),
@@ -1490,9 +1718,12 @@ class _PlaylistPageState extends State<PlaylistPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
+    return QueuedArtScaffold(
+      fallbackSong: _songs.isNotEmpty ? _songs.first : null,
       appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
         title: Text(widget.playlist.name),
         actions: [
           IconButton(

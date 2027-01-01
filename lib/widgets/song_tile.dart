@@ -1,9 +1,17 @@
 import 'package:flutter/material.dart';
 import '../api.dart';
 import '../main.dart';
+import '../screens/local_playlists_page.dart';
 import '../screens/player_page.dart';
 import '../services/local_music_service.dart';
 import 'cover_art.dart';
+import 'queued_art_backdrop.dart';
+
+String _fmtSongDuration(int seconds) {
+  final m = seconds ~/ 60;
+  final s = (seconds % 60).toString().padLeft(2, '0');
+  return '$m:$s';
+}
 
 Future<void> showDownloadQualitySheet(BuildContext context, Song song) async {
   final choice = await showModalBottomSheet<String>(
@@ -115,6 +123,7 @@ class SongTile extends StatelessWidget {
   final List<Song> queue;
   final int index;
   final int? rank;
+  final bool? showFormatBadge;
   final VoidCallback? onTap;
 
   const SongTile({
@@ -123,6 +132,7 @@ class SongTile extends StatelessWidget {
     required this.queue,
     required this.index,
     this.rank,
+    this.showFormatBadge,
     this.onTap,
   });
 
@@ -231,6 +241,14 @@ class SongTile extends StatelessWidget {
                   if (ctx.mounted) Navigator.pop(ctx);
                 },
               ),
+              ListTile(
+                leading: const Icon(Icons.playlist_add_rounded, color: Colors.white),
+                title: const Text('Add to Local Playlist'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  showAddToLocalPlaylistSheet(context, song);
+                },
+              ),
               if (!song.isLocal)
                 ListTile(
                   leading: Icon(
@@ -261,41 +279,47 @@ class SongTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const rankColors = [Colors.amber, Colors.white70, Color(0xFFCD7F32)];
-    final subtitleParts = [
-      if (song.artist != null && song.artist!.isNotEmpty) song.artist!,
-      if (song.album != null && song.album!.isNotEmpty) song.album!,
-    ];
-    final subtitle = subtitleParts.isNotEmpty
-        ? subtitleParts.join(' • ')
-        : (song.isLocal ? 'Local Audio' : 'Melodista');
 
     return ValueListenableBuilder<Song?>(
       valueListenable: audio.current,
       builder: (context, active, _) {
         final isPlaying = active?.sid == song.sid;
-        final fmt = (song.format ?? '').toUpperCase();
+        final fmt = LocalMusicService.normalizedFormat(song);
+        final isLossless = fmt == 'FLAC' ||
+            fmt == 'WAV' ||
+            fmt == 'ALAC' ||
+            fmt == 'PCM' ||
+            fmt == 'AIFF';
+        final showStat = showFormatBadge ?? true;
+        final metaDetail = <String>[
+          if (song.artist != null && song.artist!.isNotEmpty) song.artist!,
+          if (song.album != null && song.album!.isNotEmpty) song.album!,
+          if ((song.sampleRate ?? 0) > 0)
+            '${(song.sampleRate! / 1000).toStringAsFixed(song.sampleRate! % 1000 == 0 ? 0 : 1)} kHz',
+        ];
+        final detailLine = metaDetail.isNotEmpty
+            ? metaDetail.join(' • ')
+            : (song.isLocal ? 'Local Audio' : 'Melodista');
+
         return RepaintBoundary(
-          child: Padding(
-            padding: EdgeInsets.only(bottom: AppSettings.compactLists ? 6 : 10),
+          child: PressBounce(
+            pressedScale: 0.982,
             child: Material(
-              color: isPlaying ? const Color(0xFF17171E) : const Color(0xFF0C0C10),
+              color: isPlaying
+                  ? Colors.white.withValues(alpha: 0.11)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(14),
               clipBehavior: Clip.antiAlias,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-                side: BorderSide(
-                  color: Colors.white.withValues(alpha: isPlaying ? 0.22 : 0.06),
-                ),
-              ),
               child: InkWell(
-                borderRadius: BorderRadius.circular(16),
-                splashColor: Colors.white.withValues(alpha: 0.07),
-                highlightColor: Colors.white.withValues(alpha: 0.04),
+                borderRadius: BorderRadius.circular(14),
+                splashColor: const Color(0xFFFFC15E).withValues(alpha: 0.12),
+                highlightColor: Colors.white.withValues(alpha: 0.05),
                 onTap: () => _openPlayer(context),
                 onLongPress: () => _showActions(context),
                 child: Padding(
                   padding: EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: AppSettings.compactLists ? 7 : 10,
+                    horizontal: 8,
+                    vertical: AppSettings.compactLists ? 6 : 8,
                   ),
                   child: Row(
                     children: [
@@ -308,7 +332,7 @@ class SongTile extends StatelessWidget {
                             style: TextStyle(
                               color: rank! <= rankColors.length
                                   ? rankColors[rank! - 1]
-                                  : Colors.white38,
+                                  : const Color(0xFFBFC4CF),
                               fontWeight: FontWeight.w800,
                               fontSize: 15,
                             ),
@@ -316,80 +340,102 @@ class SongTile extends StatelessWidget {
                         ),
                         const SizedBox(width: 8),
                       ],
-                      CoverArt(song: song, size: 50, radius: 10),
-                      const SizedBox(width: 12),
+                      Container(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(11),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.32),
+                              blurRadius: 8,
+                              offset: const Offset(0, 3),
+                            ),
+                          ],
+                        ),
+                        child: CoverArt(song: song, size: 52, radius: 11),
+                      ),
+                      const SizedBox(width: 13),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    song.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontWeight: isPlaying
-                                          ? FontWeight.w700
-                                          : FontWeight.w600,
-                                      fontSize: 14.5,
-                                    ),
-                                  ),
-                                ),
-                                if (AppSettings.showFormatBadges && fmt.isNotEmpty)
-                                  Container(
-                                    margin: const EdgeInsets.only(left: 6),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 5,
-                                      vertical: 1.5,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: (fmt == 'FLAC' || fmt == 'WAV')
-                                          ? Colors.amber.withValues(alpha: 0.16)
-                                          : Colors.white.withValues(alpha: 0.07),
-                                      borderRadius: BorderRadius.circular(5),
-                                    ),
-                                    child: Text(
-                                      fmt,
-                                      style: TextStyle(
-                                        color: (fmt == 'FLAC' || fmt == 'WAV')
-                                            ? Colors.amberAccent
-                                            : Colors.white54,
-                                        fontSize: 9.5,
-                                        fontWeight: FontWeight.w800,
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                            const SizedBox(height: 3),
                             Text(
-                              subtitle,
+                              song.name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.48),
-                                fontSize: 12,
+                                color: isPlaying
+                                    ? const Color(0xFFFFC15E)
+                                    : Colors.white,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 15,
                               ),
                             ),
+                            const SizedBox(height: 3),
+                            Text(
+                              detailLine,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Color(0xFFD0D5E0),
+                                fontSize: 12.5,
+                              ),
+                            ),
+                            if ((song.duration ?? 0) > 0 &&
+                                (song.bitrate ?? 0) > 0) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                _fmtSongDuration(song.duration!),
+                                style: const TextStyle(
+                                  color: Color(0xFFAEB4C2),
+                                  fontSize: 11,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
+                      if (showStat && fmt.isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isLossless
+                                ? const Color(0xFFFFC15E)
+                                    .withValues(alpha: 0.14)
+                                : Colors.white.withValues(alpha: 0.10),
+                            borderRadius: BorderRadius.circular(7),
+                          ),
+                          child: Text(
+                            fmt,
+                            style: TextStyle(
+                              color: isLossless
+                                  ? const Color(0xFFFFC15E)
+                                  : const Color(0xFFD5D9E3),
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.3,
+                            ),
+                          ),
+                        ),
+                      ],
                       if (isPlaying)
                         const Padding(
                           padding: EdgeInsets.only(left: 6),
                           child: Icon(
                             Icons.equalizer_rounded,
-                            color: Colors.white,
+                            color: Color(0xFFFFC15E),
                             size: 20,
                           ),
                         ),
                       IconButton(
+                        visualDensity: VisualDensity.compact,
                         icon: const Icon(
                           Icons.more_vert_rounded,
-                          color: Colors.white54,
+                          color: Colors.white70,
                           size: 20,
                         ),
                         onPressed: () => _showActions(context),
