@@ -324,7 +324,12 @@ class _SettingsPageState extends State<SettingsPage> {
       appBar: AppBar(title: const Text("SETTINGS")),
       body: ListView(
         physics: const BouncingScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 48),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          8,
+          16,
+          48 + MediaQuery.paddingOf(context).bottom,
+        ),
         children: [
           // 1. BIT-PERFECT & HI-FI AUDIO LAYER
           ValueListenableBuilder<AudioOutputInfo?>(
@@ -504,6 +509,11 @@ class _SettingsPageState extends State<SettingsPage> {
                         v != 'off',
                         (_) {},
                       );
+                      await AppSettings.setBool(
+                        's_dsp_exclusive',
+                        v == 'always',
+                        (x) => AppSettings.dspExclusiveMode = x,
+                      );
                       if (v != 'off') {
                         await AppSettings.setBool(
                           'hifi',
@@ -614,7 +624,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                   _switchTile(
                     title: 'Auto-Bypass DSP in Bit-Perfect',
-                    subtitle: 'Disable EQ, BassBoost, Preamp & Reverb when Bit-Perfect is active',
+                    subtitle: 'Disable EQ, BassBoost & Preamp when Bit-Perfect is active',
                     value: AppSettings.bitPerfectBypassDsp,
                     onChanged: (v) async {
                       await AppSettings.setBool(
@@ -882,7 +892,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                 ),
                 subtitle: const Text(
-                  '10-Band EQ, Preamp Boost, Bass, Widener & Reverb',
+                  '10-Band EQ, Preamp Boost, Bass & Stereo Widener',
                   style: TextStyle(color: Colors.white54, fontSize: 11.5),
                 ),
                 trailing: const Icon(Icons.open_in_new_rounded, size: 19),
@@ -908,21 +918,26 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
               ValueListenableBuilder<bool>(
                 valueListenable: dsp.bassEnabled,
-                builder: (_, on, _) => _switchTile(
-                  title: 'Hardware Bass Boost',
-                  subtitle: '${(dsp.bassStrength.value / 10).round()}% strength',
-                  value: on,
-                  onChanged: (v) => dsp.setBass(v, dsp.bassStrength.value),
+                builder: (_, on, _) => ValueListenableBuilder<int>(
+                  valueListenable: dsp.bassStrength,
+                  builder: (_, strength, _) => _switchTile(
+                    title: 'Hardware Bass Boost',
+                    subtitle: '${(strength / 10).round()}% strength',
+                    value: on,
+                    onChanged: (v) => dsp.setBass(v, strength),
+                  ),
                 ),
               ),
               ValueListenableBuilder<bool>(
                 valueListenable: dsp.virtualizerEnabled,
-                builder: (_, on, _) => _switchTile(
-                  title: 'Stereo Widener / Virtualizer',
-                  subtitle: '${(dsp.virtualizerStrength.value / 10).round()}% width',
-                  value: on,
-                  onChanged: (v) =>
-                      dsp.setVirtualizer(v, dsp.virtualizerStrength.value),
+                builder: (_, on, _) => ValueListenableBuilder<int>(
+                  valueListenable: dsp.virtualizerStrength,
+                  builder: (_, strength, _) => _switchTile(
+                    title: 'Stereo Widener / Virtualizer',
+                    subtitle: '${(strength / 10).round()}% width',
+                    value: on,
+                    onChanged: (v) => dsp.setVirtualizer(v, strength),
+                  ),
                 ),
               ),
             ],
@@ -1055,7 +1070,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
               _sliderTile(
                 title: 'Player Background Blur',
-                subtitle: 'Adjust frosted artwork blur behind the player',
+                subtitle: 'Controls frosted artwork blur behind the player',
                 value: AppSettings.playerBlurSigma,
                 min: 6.0,
                 max: 50.0,
@@ -1233,11 +1248,14 @@ class _SettingsPageState extends State<SettingsPage> {
                 divisions: 20,
                 badge:
                     '${AppSettings.lyricsSyncOffsetMs > 0 ? '+' : ''}${AppSettings.lyricsSyncOffsetMs} ms',
-                onChanged: (v) => AppSettings.setInt(
-                  's_lyrics_sync_ms',
-                  v.round(),
-                  (x) => AppSettings.lyricsSyncOffsetMs = x,
-                ),
+                onChanged: (v) async {
+                  await AppSettings.setInt(
+                    's_lyrics_sync_ms',
+                    v.round(),
+                    (x) => AppSettings.lyricsSyncOffsetMs = x,
+                  );
+                  if (mounted) setState(() {});
+                },
               ),
               _choiceTile<int>(
                 title: 'Double-Tap Seek Step',
